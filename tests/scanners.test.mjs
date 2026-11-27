@@ -105,6 +105,101 @@ test('UX scanner leaves compositor motion, comments, and labeled or text buttons
   assert.deepEqual(scanUxMotion(root).summary, { totalFindings: 0, byRule: {} });
 });
 
+test('UX scanner distinguishes active motion and reduced-motion checks from strings', (t) => {
+  const root = fixture(t, {
+    'panel.css': [
+      '.panel { transition: none; animation: none; transition-property: none !important; }',
+      '.panel::after { content: "prefers-reduced-motion"; }',
+      '.panel::before { content: "@media (prefers-reduced-motion: reduce)"; }',
+    ].join('\n'),
+    'example.tsx': [
+      "const example = 'transition: all 200ms';",
+      'const markup = \'<div style="transition: all 200ms" />\';',
+      "const reduced = 'useReducedMotion() motion-reduce:transition-none';",
+    ].join('\n'),
+  });
+  assert.deepEqual(scanUxMotion(root).findings, []);
+
+  fs.appendFileSync(path.join(root, 'panel.css'), '\n.panel { transition: opacity 200ms; }');
+  assert.deepEqual(scanUxMotion(root).summary.byRule, { 'missing-reduced-motion': 1 });
+
+  const reducedChecks = [
+    ['check.html', '<style>@media (prefers-reduced-motion: reduce) { .panel { transition: none; } }</style>'],
+    ['check.tsx', 'const reduce = useReducedMotion();'],
+    ['check.tsx', 'const panel = <div className={cn("motion-reduce:transition-none")} />;'],
+  ];
+  for (const [name, source] of reducedChecks) {
+    const check = path.join(root, name);
+    fs.writeFileSync(check, source);
+    assert.deepEqual(scanUxMotion(root).findings, [], source);
+    fs.unlinkSync(check);
+  }
+});
+
+test('UX scanner detects implicit transition-all and class literals at their source lines', (t) => {
+  const root = fixture(t, {
+    'rules.css': [
+      '.a { transition: 200ms ease; }',
+      '.b { transition: opacity 200ms, 100ms steps(2, end) 50ms; }',
+      '.c { transition: .2s cubic-bezier(0.1, 0, 1, 1) !important; }',
+      '.d { transition: opacity 200ms ease, color 100ms; }',
+      '.e { transition: none; transition-property: opacity; }',
+    ].join('\n'),
+    'panel.tsx': [
+      '<div className={clsx("transition-all", ready && "opacity-100")} />',
+      '<div className={classNames({ "hover:!transition-all": ready, "transition-allow": false })} />',
+      '<div style={{ transition: "200ms ease", transitionProperty: "opacity" }} />',
+    ].join('\n'),
+    'panel.vue': '<div :class="{ \'transition-all\': ready }"></div>\n<style scoped>\n.a { transition: 200ms ease; }\n</style>',
+    'panel.svelte': '<style>\n.a { transition: 200ms ease; }\n</style>',
+    'panel.html': '<div style="transition: 200ms ease"></div>\n<style>.a { transition: 200ms ease; }</style>',
+  });
+  const locations = scanUxMotion(root).findings.filter(({ rule }) => rule === 'transition-all')
+    .map(({ file, line }) => [file, line]);
+  assert.deepEqual(locations, [
+    ['panel.html', 1], ['panel.html', 2], ['panel.svelte', 2], ['panel.tsx', 1], ['panel.tsx', 2],
+    ['panel.tsx', 3], ['panel.vue', 1], ['panel.vue', 3], ['rules.css', 1], ['rules.css', 2], ['rules.css', 3],
+  ]);
+});
+
+test('UX scanner checks long icon-only buttons and requires nonempty labels', (t) => {
+  const root = fixture(t, {
+    'buttons.tsx': [
+      'import { X, Menu as Hamburger } from "lucide-react";',
+      'import { Logo } from "./brand";',
+      '<button>',
+      '  <svg>',
+      ...Array(9).fill('    <path />'),
+      '  </svg>',
+      '</button>',
+      '<button aria-label=""><CloseIcon /></button>',
+      '<button aria-label="   "><CloseIcon /></button>',
+      '<button title=""><X /></button>',
+      '<button><X /></button>',
+      '<button><Hamburger /></button>',
+      '<button aria-label={label}><X /></button>',
+      '<button title="Menu"><Hamburger /></button>',
+      '<button><Logo /></button>',
+      '<button><X />Close</button>',
+    ].join('\n'),
+  });
+  assert.deepEqual(scanUxMotion(root).findings.map(({ rule, line }) => [rule, line]),
+    [3, 16, 17, 18, 19, 20].map((line) => ['icon-button-missing-label', line]));
+});
+
+test('UX scanner deduplicates equivalent durations and counts fractional milliseconds', (t) => {
+  const root = fixture(t, {
+    'motion.css': ['100ms', '0.1s', '.10s', '0100ms'].map((duration, index) =>
+      `.motion-${index} { transition: opacity ${duration} cubic-bezier(0.${index}, 0, 1, 1); }`).join('\n'),
+  });
+  const tokens = () => scanUxMotion(root).findings.find(({ rule }) => rule === 'ad-hoc-motion-tokens');
+  assert.match(tokens().detail, /1 durations \(100ms\)/);
+
+  fs.writeFileSync(path.join(root, 'motion.css'), ['.5ms', '1.5ms', '2.5ms', '3.5ms', '4.5ms', '5.5ms', '0.0005s']
+    .map((duration) => `.motion { transition: opacity ${duration}; }`).join('\n'));
+  assert.match(tokens().detail, /6 durations \(0\.5ms, 1\.5ms, 2\.5ms, 3\.5ms, 4\.5ms, 5\.5ms\)/);
+});
+
 test('entropy scanner reports all six metrics and canonicalizes overlapping import cycles', (t) => {
   const root = fixture(t, {
     'big.py': 'pass\n'.repeat(9),
@@ -130,7 +225,7 @@ test('entropy scanner reports all six metrics and canonicalizes overlapping impo
   const report = scanEntropy(root, { largeFileLines: 7, top: 1 });
   assert.equal(report.filesScanned, 17);
   assert.deepEqual(report.summary, {
-    largeFiles: 1, circularDependencies: 3, parallelSuffixClusters: 1,
+    largeFiles: 2, circularDependencies: 3, parallelSuffixClusters: 1,
     duplicateBasenames: 1, deepRelativeImports: 1, unreferencedCandidates: 1,
   });
   assert.deepEqual(report.largeFiles, [{ file: 'big.py', lines: 9 }]);
@@ -180,6 +275,85 @@ test('entropy scanner leaves an acyclic repo with normal imports free of hotspot
   });
 });
 
+test('entropy scanner substitutes explicit ESM extensions in TypeScript order', (t) => {
+  const root = fixture(t, {
+    'main.ts': [
+      './b.js', './view.jsx', './esm.mjs', './common.cjs', './direct.mts', './direct.cts', './component.vue',
+      './directory.js', './directory.ts', './typed.js', './extensionless', './literal.js',
+    ].map((specifier) => `import '${specifier}';`).join('\n'),
+    'b.ts': "import './main'; import './other';",
+    'b.tsx': "import './main';",
+    'b.js': "import './main';",
+    'other.ts': "import './b.mjs';",
+    'view.ts': "import './main';",
+    'view.tsx': "import './main';",
+    'view.jsx': "import './main';",
+    'esm.mts': "import './main';",
+    'esm.mjs': "import './main';",
+    'common.cts': "import './main';",
+    'common.cjs': "import './main';",
+    'direct.mts': "import './main';",
+    'direct.cts': "import './main';",
+    'component.vue': "<script>import './main';</script>",
+    'component.vue.ts': "import './main';",
+    'directory.js/index.ts': "import '../main';",
+    'directory.ts/index.ts': "import '../main';",
+    'typed.tsx': "import './main';",
+    'extensionless/index.mts': "import '../main';",
+    'literal.js': "import './main';",
+  });
+  const { circularDependencies } = scanEntropy(root);
+  assert.deepEqual(circularDependencies.map(([first, second]) => first === 'main.ts' ? second : first).sort(), [
+    'b.ts', 'common.cts', 'component.vue', 'direct.cts', 'direct.mts', 'esm.mts', 'extensionless/index.mts',
+    'literal.js', 'typed.tsx', 'view.tsx',
+  ]);
+});
+
+test('entropy scanner ignores empty suffix stems across directories', (t) => {
+  const root = fixture(t, {
+    'pkg/New.ts': 'export {};',
+    'pkg/Old.ts': 'export {};',
+    'pkg.ts': 'export {};',
+    'pkg/item.ts': 'export {};',
+    'pkg/itemNew.ts': 'export {};',
+  });
+  assert.deepEqual(scanEntropy(root).parallelSuffixClusters,
+    [{ dir: 'pkg', stem: 'item', files: ['pkg/item.ts', 'pkg/itemNew.ts'] }]);
+});
+
+test('entropy CLI reports full counts and capped lists, with a lower bound for cycles', (t) => {
+  const files = {};
+  for (let index = 0; index < 32; index += 1) {
+    files[`cycle-${index}.ts`] = `import './cycle-${index}';\nimport '../../../missing';\n`;
+    files[`orphan-${index}.ts`] = 'export {};';
+  }
+  const root = fixture(t, files);
+  const options = [entropyScript, root, '--large-file-lines', '1', '--top', '2'];
+  const json = spawnSync(process.execPath, [...options, '--json'], { encoding: 'utf8' });
+  assert.equal(json.status, 0, json.stderr);
+  const report = JSON.parse(json.stdout);
+  assert.deepEqual(report.summary, {
+    largeFiles: 32, circularDependencies: 31, parallelSuffixClusters: 0,
+    duplicateBasenames: 0, deepRelativeImports: 32, unreferencedCandidates: 32,
+  });
+  assert.deepEqual(report.truncated, {
+    largeFiles: true, circularDependencies: true, deepRelativeImports: true, unreferencedCandidates: true,
+  });
+  for (const metric of Object.keys(report.truncated)) {
+    assert.equal(report[metric].length, metric === 'largeFiles' ? 2 : 30, metric);
+  }
+  const markdown = spawnSync(process.execPath, options, { encoding: 'utf8' });
+  assert.equal(markdown.status, 0, markdown.stderr);
+  assert.match(markdown.stdout, /Large files \| 32 \(showing 2 of 32\)/);
+  assert.match(markdown.stdout, /Circular dependencies \| ≥31 \(capped at 30\+\)/);
+  assert.equal([...markdown.stdout.matchAll(/\(showing 30 of 32\)/g)].length, 2);
+
+  for (const file of ['cycle-30.ts', 'cycle-31.ts', 'orphan-30.ts', 'orphan-31.ts']) fs.unlinkSync(path.join(root, file));
+  assert.deepEqual(scanEntropy(root, { largeFileLines: 1, top: 30 }).truncated, {
+    largeFiles: false, circularDependencies: false, deepRelativeImports: false, unreferencedCandidates: false,
+  });
+});
+
 test('both CLIs return clean JSON through a symlink and reject invalid targets', (t) => {
   const root = fixture(t, {
     'a.css': '.button { transition: all 250ms; }',
@@ -196,7 +370,9 @@ test('both CLIs return clean JSON through a symlink and reject invalid targets',
     const result = spawnSync(process.execPath, [alias, '--json', ...options], { cwd: root, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, '');
-    assert.deepEqual(JSON.parse(result.stdout), expected);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report, expected);
+    if (script === uxScript) assert.equal(report.truncated, true);
 
     for (const target of [path.join(root, 'missing'), path.join(root, 'a.css')]) {
       const invalid = spawnSync(process.execPath, [script, target, '--json'], { encoding: 'utf8' });
@@ -217,6 +393,10 @@ test('Markdown CLI reports group UX findings and qualify unreferenced candidates
   assert.match(ux.stdout, /\| transition-all \| 22 \|/);
   assert.equal([...ux.stdout.matchAll(/`motion\.html:\d+`/g)].length, 20);
   assert.match(ux.stdout, /\.\.\. and 2 more/);
+  assert.equal(scanUxMotion(root, { maxFiles: 1 }).truncated, false);
+  const capped = spawnSync(process.execPath, [uxScript, root, '--max-files', '0'], { encoding: 'utf8' });
+  assert.equal(capped.status, 0, capped.stderr);
+  assert.match(capped.stdout, /Warning:\*\* Scan truncated at the file limit/);
 
   const entropy = spawnSync(process.execPath, [entropyScript, root], { encoding: 'utf8' });
   assert.equal(entropy.status, 0, entropy.stderr);

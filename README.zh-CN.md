@@ -44,14 +44,17 @@ cd coding-to-craft
 npm test
 
 # Google Antigravity
+mkdir -p ~/.gemini/config/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.gemini/config/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.gemini/config/skills/craft-architecture
 
 # OpenAI Codex CLI
+mkdir -p ~/.codex/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.codex/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.codex/skills/craft-architecture
 
 # Claude Code（全局）
+mkdir -p ~/.claude/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.claude/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.claude/skills/craft-architecture
 
@@ -78,7 +81,7 @@ cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agent
 
 ### 和普通 Prompt 仓库有什么不同？
 
-1. **先跑客观体检，再动手改代码**：两套 Skill 都内置零依赖本地扫描脚本（仅需 `Node >= 18`），1 秒扫出 `transition: all`、触发布局抖动的动画属性、缺失 `prefers-reduced-motion`、无无障碍标签的图标按钮、超大文件、静态循环依赖、`v2`/`legacy` 新旧并存簇与深层 `../../../` 跨层引用。
+1. **先跑客观体检，再动手改代码**：两套 Skill 都内置零依赖本地扫描脚本（仅需 `Node >= 18.13`），1 秒扫出 `transition: all`、触发布局抖动的 CSS 过渡属性、缺失 `prefers-reduced-motion`、无无障碍标签的图标按钮、超大文件、静态与字面量动态循环依赖、`v2`/`legacy` 新旧并存簇与深层 `../../../` 跨层引用。
 2. **大白话也能精准触发**：完全不用背专业术语，随口吐槽使用感受或维护痛点，AI 就会自动匹配对应流程。
 3. **轻重分档 + 防误诊护栏**：根据你的表述自动分流为**局部精准根治**（绝不借机翻修无关页面）或**全项目系统大扫除**（支持隔离 `git worktree` 分批闭环）；内置根因护栏，防止拿转圈动画掩盖慢接口，也防止做无意义的目录搬家。
 4. **零注入、跨 Agent 通用**：纯按需加载 Skill + 只读脚本，没有全局 Rules、Hooks、MCP 常驻进程，也不产生任何网络请求。
@@ -102,15 +105,15 @@ node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --lar
 ### 检测项一览
 
 **`scan-ux-motion.mjs`**
-- `transition-all`：CSS `transition: all` 或 Tailwind `transition-all`
-- `layout-thrashing-transition`：对 `width`、`height`、`max-height`、`top`、`left`、`right`、`bottom`、`margin`、`padding` 做过渡动画
-- `missing-reduced-motion`：存在过渡或动画但全仓未支持 `prefers-reduced-motion`、`motion-reduce:` 或 `useReducedMotion`
+- `transition-all`：显式或省略属性的 CSS `transition: all`（如 `transition: 200ms ease`）或 Tailwind `transition-all`
+- `layout-thrashing-transition`：对 `width`、`height`、`max-height`、`top`、`left`、`right`、`bottom`、`margin`、`padding` 做 CSS 过渡动画
+- `missing-reduced-motion`：存在有效过渡或动画但全仓未支持 `prefers-reduced-motion`、`motion-reduce:` 或 `useReducedMotion`
 - `ad-hoc-motion-tokens`：缺乏集中动效 Token 且散落大量硬编码时长/缓动曲线
-- `icon-button-missing-label`：纯图标 `<button>` 缺少 `aria-label`、`aria-labelledby` 或 `title`
+- `icon-button-missing-label`：纯图标 `<button>` 缺少非空 `aria-label`、`aria-labelledby` 或 `title`
 
 **`scan-entropy.mjs`**
-- `largeFiles`：超过行数阈值（默认 `400` 行）的大文件排行
-- `circularDependencies`：JS/TS/Vue/Svelte 相对路径导入图中的精确循环依赖环（自动去重，支持 TS ESM `.js -> .ts` 解析）
+- `largeFiles`：超过行数阈值（默认 `400` 行）的大文件排行（触发展示上限时显式标注截断与总数）
+- `circularDependencies`：JS/TS/Vue/Svelte 相对路径导入图中的精确循环依赖环（包含静态与字面量动态 `import`/`require`，按 TS ESM 扩展名替换规则解析并自动去重）
 - `parallelSuffixClusters`：同目录下新旧并存文件簇（如 `foo` 与 `fooV2` / `foo-legacy` / `foo-old` / `foo-new` / `foo-copy`）
 - `duplicateBasenames`：在 `>= 3` 个目录重复出现的通用工具文件名（`utils`、`helpers`、`constants` 等）
 - `deepRelativeImports`：跨越 `>= 3` 层的 `../../../` 跨层相对导入

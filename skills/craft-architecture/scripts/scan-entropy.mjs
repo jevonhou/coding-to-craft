@@ -2,8 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const jsExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
+const jsExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
 const graphExtensions = [...jsExtensions, '.vue', '.svelte'];
+const extensionSubstitutions = {
+  '.js': ['.ts', '.tsx'],
+  '.jsx': ['.tsx'],
+  '.mjs': ['.mts'],
+  '.cjs': ['.cts'],
+};
 const extensions = new Set([...graphExtensions, '.py', '.go', '.rs', '.swift']);
 const skippedDirs = new Set([
   'node_modules', '.git', 'dist', 'build', '.next', 'out', 'coverage', '.nuxt',
@@ -61,10 +67,18 @@ function* relativeImports(source, component) {
 
 function resolveImport(graph, file, specifier) {
   const base = path.posix.join(path.posix.dirname(file), specifier);
-  if (graph.has(base)) return base;
-  const stems = [base.replace(/\/$/, ''), path.posix.join(base, 'index')];
-  if (/\.(?:js|jsx|mjs|cjs)$/i.test(base)) stems.unshift(base.replace(/\.(?:js|jsx|mjs|cjs)$/i, ''));
-  for (const stem of stems) {
+  const extension = path.posix.extname(base);
+  const type = extension.toLowerCase();
+  if (graphExtensions.includes(type)) {
+    if (base.endsWith('/')) return undefined;
+    const stem = base.slice(0, -extension.length);
+    for (const suffix of extensionSubstitutions[type] ?? []) {
+      const candidate = stem + suffix;
+      if (graph.has(candidate)) return candidate;
+    }
+    return graph.has(base) ? base : undefined;
+  }
+  for (const stem of [base.replace(/\/$/, ''), path.posix.join(base, 'index')]) {
     for (const extension of graphExtensions) {
       const candidate = stem + extension;
       if (graph.has(candidate)) return candidate;
@@ -88,7 +102,7 @@ function findCycles(graph) {
     }
     const active = new Set([start]);
     const stack = [{ file: start, edges: outgoing.values() }];
-    while (stack.length && cycles.length < limit) {
+    while (stack.length && cycles.length <= limit) {
       const { file, edges } = stack.at(-1);
       const next = edges.next();
       if (next.done) {
@@ -101,7 +115,7 @@ function findCycles(graph) {
         stack.push({ file: next.value, edges: graph.get(next.value).outgoing.values() });
       }
     }
-    if (cycles.length === limit) break;
+    if (cycles.length > limit) break;
   }
   return cycles;
 }
@@ -130,6 +144,7 @@ export function scanEntropy(targetDir = '.', { largeFileLines = 400, top = 15 } 
   const clusters = new Map();
   const utilityFiles = new Map();
   const deepRelativeImports = [];
+  let deepRelativeImportCount = 0;
   let filesScanned = 0;
   for (const filename of sourceFiles(target)) {
     const file = path.relative(target, filename).split(path.sep).join('/');
@@ -144,8 +159,9 @@ export function scanEntropy(targetDir = '.', { largeFileLines = 400, top = 15 } 
       const imports = [];
       for (const { line, specifier } of relativeImports(source, type === '.vue' || type === '.svelte')) {
         imports.push(specifier);
-        if (deepRelativeImports.length < limit && /^(?:\.\.\/){3}/.test(specifier)) {
-          deepRelativeImports.push({ file, line, specifier });
+        if (/^(?:\.\.\/){3}/.test(specifier)) {
+          deepRelativeImportCount += 1;
+          if (deepRelativeImports.length < limit) deepRelativeImports.push({ file, line, specifier });
         }
       }
       graph.set(file, { imports, outgoing: new Set(), incoming: new Set() });
@@ -155,11 +171,13 @@ export function scanEntropy(targetDir = '.', { largeFileLines = 400, top = 15 } 
     const dir = path.posix.dirname(file);
     const basename = path.posix.basename(file, extension);
     const stem = basename.replace(suffixes, '');
-    const key = path.posix.join(dir, stem);
-    if (!clusters.has(key)) clusters.set(key, { dir, stem, files: [], hasSuffix: false });
-    const cluster = clusters.get(key);
-    cluster.files.push(file);
-    if (stem !== basename) cluster.hasSuffix = true;
+    if (stem.length > 0) {
+      const key = `${dir}\0${stem}`;
+      if (!clusters.has(key)) clusters.set(key, { dir, stem, files: [], hasSuffix: false });
+      const cluster = clusters.get(key);
+      cluster.files.push(file);
+      if (stem !== basename) cluster.hasSuffix = true;
+    }
     if (utilities.has(basename)) {
       if (!utilityFiles.has(basename)) utilityFiles.set(basename, []);
       utilityFiles.get(basename).push(file);
@@ -184,19 +202,32 @@ export function scanEntropy(targetDir = '.', { largeFileLines = 400, top = 15 } 
     if (count >= 3) duplicateBasenames.push({ basename, count, files });
   }
   const unreferencedCandidates = [];
+  let unreferencedCandidateCount = 0;
   for (const [file, { incoming }] of graph) {
-    if (!incoming.size && isUnreferencedCandidate(file)) unreferencedCandidates.push(file);
-    if (unreferencedCandidates.length === limit) break;
+    if (incoming.size || !isUnreferencedCandidate(file)) continue;
+    unreferencedCandidateCount += 1;
+    if (unreferencedCandidates.length < limit) unreferencedCandidates.push(file);
   }
-  const metrics = { largeFiles, circularDependencies: findCycles(graph), parallelSuffixClusters, duplicateBasenames,
+  const cycles = findCycles(graph);
+  const summary = {
+    largeFiles: large.length, circularDependencies: cycles.length, parallelSuffixClusters: parallelSuffixClusters.length,
+    duplicateBasenames: duplicateBasenames.length, deepRelativeImports: deepRelativeImportCount,
+    unreferencedCandidates: unreferencedCandidateCount,
+  };
+  const truncated = {
+    largeFiles: large.length > top,
+    circularDependencies: cycles.length > limit,
+    deepRelativeImports: deepRelativeImportCount > limit,
+    unreferencedCandidates: unreferencedCandidateCount > limit,
+  };
+  return { target, filesScanned, thresholds: { largeFileLines, top }, summary, truncated,
+    largeFiles, circularDependencies: cycles.slice(0, limit), parallelSuffixClusters, duplicateBasenames,
     deepRelativeImports, unreferencedCandidates };
-  const summary = Object.fromEntries(Object.entries(metrics).map(([metric, values]) => [metric, values.length]));
-  return { target, filesScanned, thresholds: { largeFileLines, top }, summary, ...metrics };
 }
 
 function markdown(report) {
   const lines = ['# Architecture entropy scan', '', `Target: ${report.target}`, `Files scanned: ${report.filesScanned}`, '',
-    '| Metric | Reported |', '| --- | ---: |'];
+    '| Metric | Count |', '| --- | ---: |'];
   const sections = [
     ['Large files', 'largeFiles', ({ file, lines }) => `\`${file}\` (${lines} lines)`],
     ['Circular dependencies', 'circularDependencies', (cycle) => cycle.map((file) => `\`${file}\``).join(' → ')],
@@ -205,7 +236,15 @@ function markdown(report) {
     ['Deep relative imports', 'deepRelativeImports', ({ file, line, specifier }) => `\`${file}:${line}\` imports \`${specifier}\``],
     ['Unreferenced candidates (verify against dynamic imports)', 'unreferencedCandidates', (file) => `\`${file}\``],
   ];
-  for (const [label, metric] of sections) lines.push(`| ${label} | ${report.summary[metric]} |`);
+  for (const [label, metric] of sections) {
+    const total = report.summary[metric];
+    let count = String(total);
+    if (report.truncated[metric]) {
+      const shown = report[metric].length;
+      count = metric === 'circularDependencies' ? `≥${total} (capped at ${shown}+)` : `${total} (showing ${shown} of ${total})`;
+    }
+    lines.push(`| ${label} | ${count} |`);
+  }
   for (const [label, metric, format] of sections) {
     if (report[metric].length) lines.push('', `## ${label}`, ...report[metric].map((item) => `- ${format(item)}`));
   }

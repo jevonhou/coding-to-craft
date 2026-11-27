@@ -46,14 +46,17 @@ cd coding-to-craft
 npm test
 
 # Google Antigravity
+mkdir -p ~/.gemini/config/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.gemini/config/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.gemini/config/skills/craft-architecture
 
 # OpenAI Codex CLI
+mkdir -p ~/.codex/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.codex/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.codex/skills/craft-architecture
 
 # Claude Code (global)
+mkdir -p ~/.claude/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.claude/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.claude/skills/craft-architecture
 
@@ -80,7 +83,7 @@ cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agent
 
 ### Why Not Just Another Prompt Repo?
 
-1. **Objective Pre-Scan First**: Both skills run fast, zero-dependency local scripts (`Node >= 18`) before editing a single line — surfacing `transition: all`, layout-thrashing animations, missing `prefers-reduced-motion`, unlabeled icon buttons, oversized files, static import cycles, `v2`/`legacy` parallel file clusters, and deep `../../../` imports.
+1. **Objective Pre-Scan First**: Both skills run fast, zero-dependency local scripts (`Node >= 18.13`) before editing a single line — surfacing `transition: all`, layout-thrashing CSS transitions, missing `prefers-reduced-motion`, unlabeled icon buttons, oversized files, static & literal dynamic import cycles, `v2`/`legacy` parallel file clusters, and deep `../../../` imports.
 2. **Everyday Friction Triggers**: No design or architecture jargon required. Mentioning a real annoyance automatically triggers the right workflow.
 3. **Scope Tiering & Guardrails**: Automatically scales from a **Targeted Fix** (touches only the reported flow/module) to a **Full-Product Audit** (or isolated `git worktree` overhaul). Built-in root-cause guardrails stop agents from papering over slow APIs with spinners or doing cosmetic directory shuffles.
 4. **Zero Injection & Tool-Agnostic**: Pure on-demand skills with read-only scanners — no global rules, no hooks, no MCP daemons, no network calls.
@@ -104,15 +107,15 @@ node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --lar
 ### Checks Covered
 
 **`scan-ux-motion.mjs`**
-- `transition-all` — CSS `transition: all` or Tailwind `transition-all`
-- `layout-thrashing-transition` — Animating `width`, `height`, `max-height`, `top`, `left`, `right`, `bottom`, `margin`, or `padding`
-- `missing-reduced-motion` — Animations/transitions present without `prefers-reduced-motion`, `motion-reduce:`, or `useReducedMotion`
+- `transition-all` — Explicit or implicit CSS `transition: all` (e.g. `transition: 200ms ease`) or Tailwind `transition-all`
+- `layout-thrashing-transition` — CSS transitions targeting `width`, `height`, `max-height`, `top`, `left`, `right`, `bottom`, `margin`, or `padding`
+- `missing-reduced-motion` — Active animations/transitions present without `prefers-reduced-motion`, `motion-reduce:`, or `useReducedMotion`
 - `ad-hoc-motion-tokens` — Scattered magic-number durations and curves without centralized motion tokens
-- `icon-button-missing-label` — Icon-only `<button>` elements missing `aria-label`, `aria-labelledby`, or `title`
+- `icon-button-missing-label` — Icon-only `<button>` elements missing a non-empty `aria-label`, `aria-labelledby`, or `title`
 
 **`scan-entropy.mjs`**
-- `largeFiles` — Oversized source files exceeding line threshold (default `400`)
-- `circularDependencies` — Unique static import/require cycles across JS/TS/Vue/Svelte files (including TS ESM `.js -> .ts` resolution)
+- `largeFiles` — Oversized source files exceeding line threshold (default `400`, with explicit truncation metadata when capped by `--top`)
+- `circularDependencies` — Unique static and literal dynamic `import`/`require` cycles across JS/TS/Vue/Svelte files (following TypeScript ESM extension substitution)
 - `parallelSuffixClusters` — Coexisting `foo` + `fooV2` / `foo-legacy` / `foo-old` / `foo-new` / `foo-copy` clusters
 - `duplicateBasenames` — Generic utility filenames (`utils`, `helpers`, `constants`, etc.) scattered across `>= 3` directories
 - `deepRelativeImports` — Cross-layer `../../../` parent traversals

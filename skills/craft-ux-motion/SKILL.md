@@ -44,7 +44,7 @@ node <this-skill-dir>/scripts/scan-ux-motion.mjs <target-path>
 ```
 
 Use its output to pinpoint concrete baseline smells:
-- `transition-all` and layout-thrashing animations (`width`, `height`, `top`, `left`, `margin`, `padding`)
+- `transition-all` and layout-thrashing CSS transitions (`width`, `height`, `max-height`, `top`, `left`, `right`, `bottom`, `margin`, `padding`)
 - Missing `prefers-reduced-motion` / `motion-reduce:` / `useReducedMotion` support
 - Scattered ad-hoc `cubic-bezier(...)` curves and magic-number durations that should be unified into shared tokens
 - Icon-only `<button>` elements missing accessible labels (`aria-label` / `title`)
