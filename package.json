@@ -1,0 +1,33 @@
+{
+  "name": "coding-to-craft",
+  "version": "0.1.0",
+  "description": "Two zero-dependency engineering skills with static diagnostic scanners that elevate working code into craft-grade products: tactile UX & motion polish + systematic architecture entropy cleanup.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/jevonhou/coding-to-craft#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jevonhou/coding-to-craft.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/scanners.test.mjs",
+    "scan:ux": "node skills/craft-ux-motion/scripts/scan-ux-motion.mjs",
+    "scan:arch": "node skills/craft-architecture/scripts/scan-entropy.mjs"
+  },
+  "keywords": [
+    "agent-skills",
+    "ai-coding",
+    "ux-audit",
+    "motion-design",
+    "refactoring",
+    "architecture",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "deepseek-harness",
+    "cursor"
+  ]
+}

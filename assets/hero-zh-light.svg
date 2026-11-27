@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="coding-to-craft：两套自带零依赖体检脚本的 Agent Skill">
+  <rect width="1280" height="640" fill="#F8F9FA"/>
+
+  <!-- Precision architectural frame -->
+  <rect x="44" y="44" width="1192" height="552" fill="none" stroke="#111214" stroke-opacity="0.14" stroke-width="1"/>
+  <line x1="44" y1="126" x2="1236" y2="126" stroke="#111214" stroke-opacity="0.14" stroke-width="1"/>
+  <line x1="44" y1="520" x2="1236" y2="520" stroke="#111214" stroke-opacity="0.14" stroke-width="1"/>
+  <line x1="640" y1="126" x2="640" y2="520" stroke="#111214" stroke-opacity="0.14" stroke-width="1"/>
+  <path d="M36 44 H52 M44 36 V52 M1228 44 H1244 M1236 36 V52 M36 596 H52 M44 588 V604 M1228 596 H1244 M1236 588 V604" stroke="#111214" stroke-opacity="0.45" stroke-width="1"/>
+
+  <!-- Header -->
+  <text x="72" y="95" fill="#111214" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace" font-size="28" font-weight="700" letter-spacing="-0.6">coding-to-craft</text>
+  <text x="342" y="93" fill="#52525B" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="400">两套自带零依赖体检脚本的 Agent Skill</text>
+  <rect x="1076" y="74" width="132" height="26" rx="2" fill="#FFFFFF" stroke="#111214" stroke-opacity="0.18" stroke-width="1"/>
+  <text x="1142" y="91" text-anchor="middle" fill="#27272A" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace" font-size="11.5" letter-spacing="0.8">0 DEPS · MIT</text>
+
+  <!-- LEFT: 01 / craft-ux-motion -->
+  <text x="76" y="164" fill="#111214" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace" font-size="12" font-weight="600" letter-spacing="0.8">01 / craft-ux-motion</text>
+  <text x="606" y="164" text-anchor="end" fill="#52525B" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="12.5">外抛光 · 体验与动效</text>
+
+  <line x1="92" y1="236" x2="592" y2="236" stroke="#111214" stroke-opacity="0.08" stroke-dasharray="3 5"/>
+  <line x1="92" y1="316" x2="592" y2="316" stroke="#111214" stroke-opacity="0.08" stroke-dasharray="3 5"/>
+  <line x1="92" y1="396" x2="592" y2="396" stroke="#111214" stroke-opacity="0.18"/>
+  <line x1="92" y1="196" x2="92" y2="412" stroke="#111214" stroke-opacity="0.18"/>
+
+  <path d="M 92 396 L 210 396 L 210 286 L 328 286 L 328 220 L 580 220" fill="none" stroke="#111214" stroke-opacity="0.26" stroke-width="1.25" stroke-dasharray="5 5"/>
+  <text x="242" y="308" fill="#71717A" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="12">生硬跳变</text>
+
+  <path d="M 92 396 C 175 396, 220 220, 420 220 L 580 220" fill="none" stroke="#111214" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="92" y1="396" x2="188" y2="396" stroke="#0F766E" stroke-width="1.35"/>
+  <line x1="224" y1="220" x2="340" y2="220" stroke="#0F766E" stroke-width="1.35"/>
+  <line x1="224" y1="208" x2="224" y2="406" stroke="#0F766E" stroke-opacity="0.24" stroke-width="1" stroke-dasharray="2 4"/>
+  <circle cx="92" cy="396" r="4" fill="#F8F9FA" stroke="#111214" stroke-width="1.8"/>
+  <circle cx="188" cy="396" r="3.5" fill="#0F766E"/>
+  <circle cx="224" cy="220" r="3.5" fill="#0F766E"/>
+  <circle cx="580" cy="220" r="4.5" fill="#111214"/>
+  <text x="356" y="209" fill="#111214" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">丝滑跟手 · 有来有去</text>
+
+  <text x="76" y="466" fill="#18181B" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="15.5" font-weight="500">清晰层级、顺手交互与满帧状态动效</text>
+  <text x="76" y="492" fill="#71717A" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace" font-size="11.5">内置体检脚本：scan-ux-motion.mjs</text>
+
+  <!-- RIGHT: 02 / craft-architecture -->
+  <text x="676" y="164" fill="#111214" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace" font-size="12" font-weight="600" letter-spacing="0.8">02 / craft-architecture</text>
+  <text x="1202" y="164" text-anchor="end" fill="#52525B" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="12.5">内清熵 · 结构与边界</text>
+
+  <g stroke="#111214" stroke-opacity="0.28" stroke-width="1.15" fill="none">
+    <line x1="726" y1="234" x2="824" y2="262"/>
+    <line x1="824" y1="262" x2="742" y2="340"/>
+    <line x1="742" y1="340" x2="726" y2="234"/>
+    <line x1="726" y1="234" x2="836" y2="360"/>
+    <line x1="824" y1="262" x2="836" y2="360"/>
+    <line x1="742" y1="340" x2="836" y2="360"/>
+    <path d="M 714 286 Q 778 296 848 302" stroke-dasharray="3 3"/>
+  </g>
+  <circle cx="726" cy="234" r="5" fill="#F8F9FA" stroke="#52525B" stroke-width="1.5"/>
+  <circle cx="824" cy="262" r="5" fill="#F8F9FA" stroke="#52525B" stroke-width="1.5"/>
+  <circle cx="742" cy="340" r="5" fill="#F8F9FA" stroke="#52525B" stroke-width="1.5"/>
+  <circle cx="836" cy="360" r="5" fill="#F8F9FA" stroke="#52525B" stroke-width="1.5"/>
+  <circle cx="714" cy="286" r="4" fill="#0F766E"/>
+  <text x="778" y="406" text-anchor="middle" fill="#71717A" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="12">循环纠缠 · 新旧混杂</text>
+
+  <line x1="884" y1="302" x2="948" y2="302" stroke="#111214" stroke-width="1.6"/>
+  <path d="M 941 296 L 950 302 L 941 308" fill="none" stroke="#111214" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="982" y="212" width="202" height="42" fill="#FFFFFF" stroke="#111214" stroke-width="1.5"/>
+  <text x="1083" y="238" text-anchor="middle" fill="#111214" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="13.5" font-weight="500">对外接口层</text>
+
+  <line x1="1083" y1="254" x2="1083" y2="278" stroke="#111214" stroke-opacity="0.6" stroke-width="1.3"/>
+  <path d="M 1078 273 L 1083 279 L 1088 273" fill="none" stroke="#111214" stroke-opacity="0.6" stroke-width="1.3"/>
+
+  <rect x="982" y="280" width="202" height="42" fill="#111214" stroke="#111214" stroke-width="1.5"/>
+  <text x="1083" y="306" text-anchor="middle" fill="#FFFFFF" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="13.5" font-weight="500">核心业务模块</text>
+
+  <line x1="1083" y1="322" x2="1083" y2="346" stroke="#111214" stroke-opacity="0.6" stroke-width="1.3"/>
+  <path d="M 1078 341 L 1083 347 L 1088 341" fill="none" stroke="#111214" stroke-opacity="0.6" stroke-width="1.3"/>
+
+  <rect x="982" y="348" width="202" height="42" fill="#FFFFFF" stroke="#111214" stroke-opacity="0.4" stroke-width="1.3"/>
+  <text x="1083" y="374" text-anchor="middle" fill="#52525B" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="13.5">数据与基础设施</text>
+
+  <text x="1083" y="416" text-anchor="middle" fill="#111214" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="12" font-weight="500">清晰深模块 · 单向边界</text>
+
+  <text x="676" y="466" fill="#18181B" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="15.5" font-weight="500">删重复、解循环依赖、自动加防回归检查</text>
+  <text x="676" y="492" fill="#71717A" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace" font-size="11.5">内置体检脚本：scan-entropy.mjs</text>
+
+  <!-- Footer -->
+  <text x="72" y="564" fill="#3F3F46" font-family="'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif" font-size="15">把“能跑的代码”，打磨成“工匠级产品”。</text>
+  <text x="1208" y="564" text-anchor="end" fill="#71717A" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace" font-size="12">Antigravity · Codex · Claude Code · DeepSeek Harness · Cursor</text>
+</svg>
