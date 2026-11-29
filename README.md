@@ -49,16 +49,17 @@ npm test
 mkdir -p /path/to/your-repo/.agents/skills
 cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agents/skills/
 
-# Recommended: Official cross-agent global install (~/.agents/skills)
-mkdir -p ~/.agents/skills
-ln -s "$(pwd)/skills/craft-ux-motion" ~/.agents/skills/craft-ux-motion
-ln -s "$(pwd)/skills/craft-architecture" ~/.agents/skills/craft-architecture
-
-# Tool-specific global paths (if you prefer per-tool directories)
+# Global install: Google Antigravity (~/.gemini/config/skills)
 mkdir -p ~/.gemini/config/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.gemini/config/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.gemini/config/skills/craft-architecture
 
+# Global install: Codex CLI / DeepSeek Harness (~/.agents/skills)
+mkdir -p ~/.agents/skills
+ln -s "$(pwd)/skills/craft-ux-motion" ~/.agents/skills/craft-ux-motion
+ln -s "$(pwd)/skills/craft-architecture" ~/.agents/skills/craft-architecture
+
+# Other tool-specific global paths (if you prefer per-tool directories)
 mkdir -p ~/.codex/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.codex/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.codex/skills/craft-architecture

@@ -47,16 +47,17 @@ npm test
 mkdir -p /path/to/your-repo/.agents/skills
 cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agents/skills/
 
-# 推荐：跨 Agent 官方全局安装（~/.agents/skills）
-mkdir -p ~/.agents/skills
-ln -s "$(pwd)/skills/craft-ux-motion" ~/.agents/skills/craft-ux-motion
-ln -s "$(pwd)/skills/craft-architecture" ~/.agents/skills/craft-architecture
-
-# 各工具独立全局目录（按需选用）
+# 全局安装：Google Antigravity（官方路径 ~/.gemini/config/skills）
 mkdir -p ~/.gemini/config/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.gemini/config/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.gemini/config/skills/craft-architecture
 
+# 全局安装：Codex CLI / DeepSeek Harness（~/.agents/skills）
+mkdir -p ~/.agents/skills
+ln -s "$(pwd)/skills/craft-ux-motion" ~/.agents/skills/craft-ux-motion
+ln -s "$(pwd)/skills/craft-architecture" ~/.agents/skills/craft-architecture
+
+# 其他各工具独立全局目录（按需选用）
 mkdir -p ~/.codex/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.codex/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.codex/skills/craft-architecture
