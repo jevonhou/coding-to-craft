@@ -130,7 +130,10 @@ function scanClasses(value, offset, motion, add) {
 }
 
 function hasLabel(value) {
-  if (value.startsWith('{')) value = value.slice(1, -1).trim();
+  if (value.startsWith('{')) {
+    value = value.slice(1, -1).trim();
+    if (/^(?:undefined|null|false|void\s+0)$/.test(value)) return false;
+  }
   if (/^["'`]/.test(value)) value = value.slice(1, -1);
   return value.trim().length > 0;
 }
@@ -284,6 +287,7 @@ function markdown({ target, filesScanned, truncated, summary, findings }) {
     }
     if (count > 20) lines.push(`- ... and ${count - 20} more`);
   }
+  lines.push('', '> Note: Static findings (including 0 findings) are baseline leads, not a visual sign-off — verify all changed flows and reduced-motion behavior in a live UI (a single reduced-motion rule elsewhere does not guarantee every animated component honors it).');
   return lines.join('\n');
 }
 

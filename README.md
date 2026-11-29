@@ -45,29 +45,31 @@ git clone https://github.com/jevonhou/coding-to-craft.git
 cd coding-to-craft
 npm test
 
-# Google Antigravity
+# Recommended: Cross-agent project-level install (recognized by Antigravity, Codex CLI, DeepSeek Harness, Cursor)
+mkdir -p /path/to/your-repo/.agents/skills
+cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agents/skills/
+
+# Recommended: Official cross-agent global install (~/.agents/skills)
+mkdir -p ~/.agents/skills
+ln -s "$(pwd)/skills/craft-ux-motion" ~/.agents/skills/craft-ux-motion
+ln -s "$(pwd)/skills/craft-architecture" ~/.agents/skills/craft-architecture
+
+# Tool-specific global paths (if you prefer per-tool directories)
 mkdir -p ~/.gemini/config/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.gemini/config/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.gemini/config/skills/craft-architecture
 
-# OpenAI Codex CLI
 mkdir -p ~/.codex/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.codex/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.codex/skills/craft-architecture
 
-# Claude Code (global)
 mkdir -p ~/.claude/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.claude/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.claude/skills/craft-architecture
 
-# DeepSeek Harness (global — ~/.dsh/skills or ~/.agents/skills)
 mkdir -p ~/.dsh/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.dsh/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
-
-# Cross-agent standard global/project path (DeepSeek Harness, Cursor, etc.)
-mkdir -p /path/to/your-repo/.agents/skills
-cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agents/skills/
 ```
 
 </details>

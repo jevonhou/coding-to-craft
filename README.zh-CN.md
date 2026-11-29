@@ -43,29 +43,31 @@ git clone https://github.com/jevonhou/coding-to-craft.git
 cd coding-to-craft
 npm test
 
-# Google Antigravity
+# 推荐：跨 Agent 项目级安装（Antigravity、Codex CLI、DeepSeek Harness、Cursor 均原生识别）
+mkdir -p /path/to/your-repo/.agents/skills
+cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agents/skills/
+
+# 推荐：跨 Agent 官方全局安装（~/.agents/skills）
+mkdir -p ~/.agents/skills
+ln -s "$(pwd)/skills/craft-ux-motion" ~/.agents/skills/craft-ux-motion
+ln -s "$(pwd)/skills/craft-architecture" ~/.agents/skills/craft-architecture
+
+# 各工具独立全局目录（按需选用）
 mkdir -p ~/.gemini/config/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.gemini/config/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.gemini/config/skills/craft-architecture
 
-# OpenAI Codex CLI
 mkdir -p ~/.codex/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.codex/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.codex/skills/craft-architecture
 
-# Claude Code（全局）
 mkdir -p ~/.claude/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.claude/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.claude/skills/craft-architecture
 
-# DeepSeek Harness（全局，支持 ~/.dsh/skills 或 ~/.agents/skills）
 mkdir -p ~/.dsh/skills
 ln -s "$(pwd)/skills/craft-ux-motion" ~/.dsh/skills/craft-ux-motion
 ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
-
-# 通用跨 Agent 项目级安装（DeepSeek Harness / Cursor 等均原生支持，随仓库共享）
-mkdir -p /path/to/your-repo/.agents/skills
-cp -R skills/craft-ux-motion skills/craft-architecture /path/to/your-repo/.agents/skills/
 ```
 
 </details>

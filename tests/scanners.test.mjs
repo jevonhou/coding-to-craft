@@ -174,6 +174,9 @@ test('UX scanner checks long icon-only buttons and requires nonempty labels', (t
       '</button>',
       '<button aria-label=""><CloseIcon /></button>',
       '<button aria-label="   "><CloseIcon /></button>',
+      '<button aria-label={undefined}><CloseIcon /></button>',
+      '<button aria-label={null}><CloseIcon /></button>',
+      '<button aria-label={false}><CloseIcon /></button>',
       '<button title=""><X /></button>',
       '<button><X /></button>',
       '<button><Hamburger /></button>',
@@ -184,7 +187,7 @@ test('UX scanner checks long icon-only buttons and requires nonempty labels', (t
     ].join('\n'),
   });
   assert.deepEqual(scanUxMotion(root).findings.map(({ rule, line }) => [rule, line]),
-    [3, 16, 17, 18, 19, 20].map((line) => ['icon-button-missing-label', line]));
+    [3, 16, 17, 18, 19, 20, 21, 22, 23].map((line) => ['icon-button-missing-label', line]));
 });
 
 test('UX scanner deduplicates equivalent durations and counts fractional milliseconds', (t) => {
@@ -391,6 +394,7 @@ test('Markdown CLI reports group UX findings and qualify unreferenced candidates
   const ux = spawnSync(process.execPath, [uxScript, root], { encoding: 'utf8' });
   assert.equal(ux.status, 0, ux.stderr);
   assert.match(ux.stdout, /\| transition-all \| 22 \|/);
+  assert.match(ux.stdout, /Static findings \(including 0 findings\) are baseline leads/);
   assert.equal([...ux.stdout.matchAll(/`motion\.html:\d+`/g)].length, 20);
   assert.match(ux.stdout, /\.\.\. and 2 more/);
   assert.equal(scanUxMotion(root, { maxFiles: 1 }).truncated, false);

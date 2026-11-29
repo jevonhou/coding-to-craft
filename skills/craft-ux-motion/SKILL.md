@@ -49,6 +49,8 @@ Use its output to pinpoint concrete baseline smells:
 - Scattered ad-hoc `cubic-bezier(...)` curves and magic-number durations that should be unified into shared tokens
 - Icon-only `<button>` elements missing accessible labels (`aria-label` / `title`)
 
+> **Baseline clue, not a sign-off**: Static `0 findings` only clears baseline smells — it never replaces live UI verification (for example, a single `prefers-reduced-motion` rule elsewhere in the repo does not prove a newly animated modal or drawer honors reduced motion).
+
 *(For pure native mobile/desktop codebases without web styles, inspect native animation curves, gesture handlers, and accessibility labels directly using the same criteria below.)*
 
 ---
