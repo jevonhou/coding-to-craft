@@ -1,6 +1,6 @@
 {
   "name": "coding-to-craft",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Two zero-dependency engineering skills with static diagnostic scanners that elevate working code into craft-grade products: tactile UX & motion polish + systematic architecture entropy cleanup.",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "node": ">=18.13.0"
   },
   "scripts": {
-    "test": "node --test tests/scanners.test.mjs",
+    "test": "node --test tests/ux-motion.test.mjs tests/entropy.test.mjs tests/gates-ratchet.test.mjs",
     "scan:ux": "node skills/craft-ux-motion/scripts/scan-ux-motion.mjs",
     "scan:arch": "node skills/craft-architecture/scripts/scan-entropy.mjs"
   },

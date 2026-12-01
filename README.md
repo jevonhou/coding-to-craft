@@ -86,7 +86,7 @@ ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
 
 ### Why Not Just Another Prompt Repo?
 
-1. **Objective Pre-Scan First**: Both skills run fast, zero-dependency local scripts (`Node >= 18.13`) before editing a single line — surfacing `transition: all`, layout-thrashing CSS transitions, missing `prefers-reduced-motion`, unlabeled icon buttons, oversized files, static & literal dynamic import cycles, `v2`/`legacy` parallel file clusters, and deep `../../../` imports.
+1. **Objective Pre-Scan First**: Both skills run fast, zero-dependency local scripts (`Node >= 18.13`) before editing a single line — surfacing `transition: all`, layout-thrashing CSS transitions, missing `prefers-reduced-motion`, unlabeled icon buttons, oversized files, static & literal dynamic import cycles, `v2`/`legacy` parallel file clusters, deep `../../../` imports, **unwired/soft-masked paper linters**, and **line-number-free debt ratchet baselines** for CI.
 2. **Everyday Friction Triggers**: No design or architecture jargon required. Mentioning a real annoyance automatically triggers the right workflow.
 3. **Scope Tiering & Guardrails**: Automatically scales from a **Targeted Fix** (touches only the reported flow/module) to a **Full-Product Audit** (or isolated `git worktree` overhaul). Built-in root-cause guardrails stop agents from papering over slow APIs with spinners or doing cosmetic directory shuffles.
 4. **Zero Injection & Tool-Agnostic**: Pure on-demand skills with read-only scanners — no global rules, no hooks, no MCP daemons, no network calls.
@@ -102,9 +102,14 @@ Both scanners run directly in your terminal or CI with zero `npm install`:
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app --json
 
-# Scan codebase for structural entropy & dependency smells
+# Scan codebase for structural entropy, paper linters & soft-masked gates
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo
-node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --large-file-lines 350 --json
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --gates
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --large-file-lines 350 --gates --json
+
+# Freeze legacy debt & enforce a line-number-free ratchet in CI (exit 0 = pass, 2 = regressed, 1 = error; relative baseline paths resolve from cwd)
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --write-baseline /path/to/your-repo/.craft/entropy-baseline.json
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --baseline /path/to/your-repo/.craft/entropy-baseline.json
 ```
 
 ### Checks Covered
@@ -122,7 +127,9 @@ node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --lar
 - `parallelSuffixClusters` — Coexisting `foo` + `fooV2` / `foo-legacy` / `foo-old` / `foo-new` / `foo-copy` clusters
 - `duplicateBasenames` — Generic utility filenames (`utils`, `helpers`, `constants`, etc.) scattered across `>= 3` directories
 - `deepRelativeImports` — Cross-layer `../../../` parent traversals
-- `unreferencedCandidates` — Static zero-in-degree module candidates to audit for dead code
+- `unreferencedCandidates` — Static zero-in-degree module candidates to audit for dead code (advisory only)
+- `--gates` (`gates`) — Paper-linter & failure-masking audit across `.github/workflows`, `package.json`, `Makefile`, and local `*.sh` call chains for ESLint, Biome, Oxlint, TypeScript, Ruff, Mypy, Pyright, golangci-lint, and Clippy (`unwired`, `soft-masked`, `unknown`, and `verify-typecheck` advisory for IDE-only `tsconfig.json`)
+- `--write-baseline` / `--baseline` (`ratchet`) — Full untruncated, line-number-free debt ratchet (including Tarjan SCC cycle edges and gate debt) that blocks new, worsened, or swapped debt with exit code `2` while printing the full report, tightens atomically only when clean, and preserves `indeterminate` opaque gate debt
 
 ---
 
@@ -142,8 +149,16 @@ coding-to-craft/
 │   └── craft-architecture/
 │       ├── SKILL.md
 │       ├── references/audit-playbook.md
-│       └── scripts/scan-entropy.mjs
-├── tests/scanners.test.mjs
+│       └── scripts/
+│           ├── scan-entropy.mjs
+│           ├── entropy-core.mjs
+│           ├── gate-parsers.mjs
+│           ├── scan-gates.mjs
+│           └── entropy-ratchet.mjs
+├── tests/
+│   ├── ux-motion.test.mjs
+│   ├── entropy.test.mjs
+│   └── gates-ratchet.test.mjs
 ├── package.json
 └── LICENSE
 ```

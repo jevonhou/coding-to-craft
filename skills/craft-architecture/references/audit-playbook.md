@@ -26,10 +26,20 @@ A refactoring batch is **NOT complete** until every box holds:
 - [ ] Replaced legacy/parallel implementation deleted (not commented out or left "just in case")
 - [ ] Every retained or new abstraction passes the **Deletion Test**
 - [ ] Relevant build, typecheck, and behavioral tests pass
-- [ ] `scan-entropy.mjs` confirms targeted entropy metric dropped
-- [ ] A mechanical guard (type, lint/import rule, or focused contract test) prevents reintroducing the same drift where feasible
+- [ ] `scan-entropy.mjs --gates` (and `--baseline` if ratcheted) confirms targeted entropy or paper-gate metrics dropped without introducing new/swapped debt
+- [ ] A mechanical guard (type, lint/import rule, tightened ratchet baseline, or focused contract test) prevents reintroducing the same drift where feasible
 
-## 3. Before / After Report Template
+## 3. Incremental Ratchet Workflow (Legacy Codebases)
+
+When a repository has too much legacy debt to zero out in one sitting, lock the floor before refactoring:
+1. **Freeze baseline**: `node <skill-dir>/scripts/scan-entropy.mjs . --write-baseline .craft/entropy-baseline.json`
+2. **Gate every PR / batch**: `node <skill-dir>/scripts/scan-entropy.mjs . --baseline .craft/entropy-baseline.json`
+   - Exit `0`: no new or worsened debt (line-number shifts do not false-fail).
+   - Exit `2`: new, worsened, or swapped debt detected (full report still printed for inspection).
+   - Exit `1`: invalid CLI args, unreadable/corrupt baseline, or mismatched `--large-file-lines` threshold.
+3. **Tighten after payoff**: Re-run `--write-baseline .craft/entropy-baseline.json` after each clean batch. It atomically lowers the baseline only when there are zero regressions and preserves `indeterminate` gate entries (when a check becomes dynamically wrapped/opaque) so debt cannot be silently washed out.
+
+## 4. Before / After Report Template
 
 ```markdown
 ### Architecture Entropy Report
@@ -39,10 +49,12 @@ A refactoring batch is **NOT complete** until every box holds:
   - Circular dependency cycles: X -> Y
   - Parallel suffix clusters: X -> Y
   - Deep relative imports (`>=3` levels): X -> Y
+  - Paper / soft-masked gates: X -> Y
+- **Ratchet Baseline**: `<none | frozen / tightened (.craft/entropy-baseline.json): N resolved, M improved>`
 - **Canonical Consolidations & Deletions**:
   1. <Consolidated X & Y into Z; migrated N callers; deleted old path>
 - **New Mechanical Guards**:
-  - <Type constraint / lint rule / guard test added>
+  - <Type constraint / lint rule / CI gate / guard test added>
 - **Verification**: <exact commands & pass/fail>
 - **Needs Decision**: <any deferred breaking/product choices, or "None">
 ```
