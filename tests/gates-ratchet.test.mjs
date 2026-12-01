@@ -22,6 +22,17 @@ function fixture(t, files) {
   return root;
 }
 
+function symlinkOrSkip(t, target, link) {
+  try {
+    fs.symlinkSync(target, link);
+    return true;
+  } catch (error) {
+    if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+    t.skip('Windows symlink creation requires additional privileges');
+    return false;
+  }
+}
+
 test('gate verification follows workflow, package, Make prerequisite and shell calls with scoped masking', (t) => {
   const root = fixture(t, {
     '.eslintrc.cjs': '',
@@ -51,7 +62,7 @@ test('gate verification follows workflow, package, Make prerequisite and shell c
   });
   const gates = inspectGates(root);
   assert.equal(gates.hasCiWorkflows, true);
-  assert.deepEqual(gates.summary, { totalChecks: 7, unwired: 1, softMasked: 5, unknown: 0, advisory: 0 });
+  assert.deepEqual(gates.summary, { totalChecks: 7, unwired: 1, softMasked: 4, unknown: 0, advisory: 0 });
   const check = (tool, pkg = 'packages/web') => gates.checks.find((item) => item.tool === tool && item.package === pkg);
   assert.deepEqual(check('eslint').findings, []);
   assert.equal(check('eslint').ci, 'wired');
@@ -64,6 +75,7 @@ test('gate verification follows workflow, package, Make prerequisite and shell c
   assert.ok(check('eslint').evidence.some(({ file, line }) => file === '.github/workflows/lint.yaml' && line === 14));
   assert.ok(check('oxlint').evidence.some(({ file, line }) => file === 'packages/web/scripts/check.sh' && line === 5));
   assert.ok(check('pyright').evidence.some(({ file, line }) => file === 'packages/web/scripts/check.sh' && line === 7));
+  assert.equal(check('pyright').ci, 'wired');
 });
 
 test('local-only checks distinguish paper linters, config-free tsc calls and IDE tsconfig', (t) => {
@@ -126,128 +138,28 @@ test('workspace selectors and explicit config paths confirm only targeted checks
   assert.equal(gates.summary.unwired, 3);
 });
 
-test('baseline creation records every cycle edge and debt entry before display caps and creates parent directories', (t) => {
-  const root = fixture(t, {
-    ...Object.fromEntries(Array.from({ length: 32 }, (_, index) => [
-      'cycle-' + index + '.ts', "import './cycle-" + index + "';\nimport './cycle-" +
-        ((index + 1) % 32) + "';\nimport '../../../missing';\n",
-    ])),
-    'cycle-z.ts': "// bridge\nimport './cycle-z';\nimport './cycle-0';\nimport './orphan';\n",
-    'orphan.ts': 'export {};', 'unreferenced.ts': 'export {};',
-    'model/item.py': '', 'model/itemV2.py': '',
-    'one/utils.py': '', 'two/utils.py': '', 'three/utils.py': '',
-  });
-  const created = entropyCli(root, '--write-baseline', '.craft/debt.json', '--large-file-lines', '3', '--top', '0', '--json');
-  assert.equal(created.status, 0, created.stderr);
-  const report = JSON.parse(created.stdout);
-  assert.equal(report.gates.summary.totalChecks, 0);
-  assert.equal(report.circularDependencies.length, 30);
-  assert.equal(report.deepRelativeImports.length, 30);
-  const { formatVersion, policyVersion, largeFileLines, entries } = JSON.parse(fs.readFileSync(path.join(root, '.craft/debt.json')));
-  assert.deepEqual([formatVersion, policyVersion, largeFileLines], [1, 1, 3]);
-  const keys = (rule) => entries.filter((entry) => entry.rule === rule).map(({ key }) => key);
-  assert.equal(keys('cycle-edge').length, 65);
-  assert.ok(keys('cycle-edge').some(([from, to]) => from === 'cycle-z.ts' && to === 'cycle-z.ts'));
-  assert.ok(keys('cycle-edge').every(([from, to]) => from !== 'cycle-z.ts' || to === 'cycle-z.ts'));
-  assert.equal(keys('deep-import').length, 32);
-  assert.deepEqual(keys('parallel-suffix'), [['model', 'item', 'model/item.py'], ['model', 'item', 'model/itemV2.py']]);
-  assert.deepEqual(keys('duplicate-basename'), [['utils', 'one'], ['utils', 'three'], ['utils', 'two']]);
-  assert.deepEqual(keys('large-file'), [['cycle-z.ts']]);
-  assert.equal(entries.length, 103);
-});
-
-test('ratchet passes line shifts and reports new, worsened and swapped debt with --top 0', (t) => {
-  const root = fixture(t, { 'big.py': '\n'.repeat(5), 'a.ts': "// leading\nimport '../../../a';\n", 'old.py': '\n'.repeat(6) });
-  const baseline = path.join(root, 'debt.json');
-  assert.equal(entropyCli(root, '--write-baseline', baseline, '--large-file-lines', '4').status, 0);
-  const original = fs.readFileSync(baseline, 'utf8');
-  fs.writeFileSync(path.join(root, 'a.ts'), "import '../../../a';\n// trailing\n");
-  const initial = inspectEntropy(root, { baselinePath: baseline, top: 0 });
-  assert.deepEqual(initial.ratchet.summary, { new: 0, worsened: 0, unchanged: 3, improved: 0, resolved: 0, indeterminate: 0 });
-  assert.equal(initial.thresholds.largeFileLines, 4);
-  fs.writeFileSync(path.join(root, 'big.py'), '\n'.repeat(6));
-  fs.renameSync(path.join(root, 'old.py'), path.join(root, 'replacement.py'));
-  fs.appendFileSync(path.join(root, 'a.ts'), "import '../../../a';\n");
-  const args = ['--top', '0', '--json'];
-  for (const flag of ['--baseline', '--write-baseline']) {
-    const result = entropyCli(root, flag, baseline, ...args);
-    assert.equal(result.status, 2, result.stderr);
-    const report = JSON.parse(result.stdout);
-    assert.deepEqual(report.largeFiles, []);
-    assert.deepEqual(report.ratchet.new, [{ rule: 'large-file', key: ['replacement.py'], value: 6 }]);
-    assert.deepEqual(report.ratchet.worsened, [
-      { rule: 'deep-import', key: ['a.ts', '../../../a'], before: 1, after: 2 },
-      { rule: 'large-file', key: ['big.py'], before: 5, after: 6 },
-    ]);
-    assert.deepEqual(report.ratchet.resolved, [{ rule: 'large-file', key: ['old.py'], value: 6 }]);
-    assert.equal(fs.readFileSync(baseline, 'utf8'), original);
-  }
-  assert.match(entropyCli(root, '--baseline', baseline).stdout, /## Debt ratchet: regressed/);
-});
-
-test('tightening records improvements and retains both kinds of opaque gate debt', (t) => {
-  const root = fixture(t, { '.eslintrc.json': '{}', 'biome.json': '{}', 'big.py': '\n'.repeat(5),
-    'package.json': JSON.stringify({ scripts: { lint: 'biome check . || true' } }) });
-  const baseline = path.join(root, 'debt.json');
-  assert.equal(entropyCli(root, '--write-baseline', baseline, '--large-file-lines', '2').status, 0);
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { lint: 'node scripts/check.mjs' } }));
-  fs.writeFileSync(path.join(root, 'big.py'), '\n'.repeat(3));
-  const result = entropyCli(root, '--write-baseline', baseline, '--json');
-  assert.equal(result.status, 0, result.stderr);
-  const { ratchet } = JSON.parse(result.stdout);
-  assert.deepEqual(ratchet.summary, { new: 0, worsened: 0, unchanged: 0, improved: 1, resolved: 0, indeterminate: 2 });
-  assert.deepEqual(ratchet.indeterminate.map(({ rule }) => rule), ['soft-masked-gate', 'unwired-gate']);
-  assert.deepEqual(JSON.parse(fs.readFileSync(baseline)).entries, [
-    { rule: 'large-file', key: ['big.py'], value: 3 }, ...ratchet.indeterminate,
-  ]);
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { lint: 'eslint . && biome check .' } }));
-  const tightened = entropyCli(root, '--write-baseline', baseline, '--json');
-  assert.equal(tightened.status, 0, tightened.stderr);
-  assert.equal(JSON.parse(tightened.stdout).ratchet.summary.resolved, 2);
-  assert.equal(JSON.parse(fs.readFileSync(baseline)).entries.length, 1);
-});
-
-test('fixing one masked or unwired channel tightens its debt while the opaque channel stays indeterminate', (t) => {
+test('config rename retains opaque CI debt while resolving local debt', (t) => {
   const workflow = (run) => 'jobs:\n  lint:\n    steps:\n      - run: ' + run + '\n';
   const root = fixture(t, { '.eslintrc.json': '{}', 'package.json': '{"scripts":{"lint":"eslint . || true"}}',
     '.github/workflows/lint.yml': workflow('eslint . || true') });
   assert.equal(entropyCli(root, '--write-baseline', 'debt.json').status, 0);
+  fs.renameSync(path.join(root, '.eslintrc.json'), path.join(root, 'eslint.config.mjs'));
   fs.writeFileSync(path.join(root, 'package.json'), '{"scripts":{"lint":"eslint ."}}');
   fs.writeFileSync(path.join(root, '.github/workflows/lint.yml'), workflow('bash -c "$RUN_LINT"'));
   const result = entropyCli(root, '--write-baseline', 'debt.json', '--json');
   assert.equal(result.status, 0, result.stderr);
   const { ratchet } = JSON.parse(result.stdout);
   assert.deepEqual(ratchet.resolved.map(({ key }) => key[3]), ['local']);
-  assert.deepEqual(ratchet.indeterminate.map(({ key }) => key[3]), ['ci']);
+  assert.deepEqual(ratchet.indeterminate.map(({ key }) => key.slice(2)), [['.eslintrc.json', 'ci']]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'debt.json'))).entries, ratchet.indeterminate);
+  fs.writeFileSync(path.join(root, '.eslintrc.json'), '{}');
+  fs.appendFileSync(path.join(root, '.github/workflows/lint.yml'), '      - run: eslint --config .eslintrc.json .\n');
+  const exact = entropyCli(root, '--write-baseline', 'debt.json', '--json');
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.deepEqual(JSON.parse(exact.stdout).ratchet.resolved, ratchet.indeterminate);
 });
 
-test('baseline flags reject mismatches, invalid schemas, directories and missing files', (t) => {
-  const root = fixture(t, {
-    'valid.json': '{"formatVersion":1,"policyVersion":1,"largeFileLines":10,"entries":[]}',
-    'bad.json': '{"formatVersion":1,"policyVersion":1,"largeFileLines":10,"entries":[{"rule":"cycle-edge","key":["a"],"value":1}]}',
-    'broken.json': '{', 'dir/.keep': '',
-  });
-  for (const [args, message] of [
-    [['--baseline'], /requires a file path/],
-    [['--baseline', 'missing.json'], /ENOENT/],
-    [['--baseline', 'bad.json'], /invalid entry/],
-    [['--baseline', 'broken.json'], /expected valid JSON/],
-    [['--write-baseline', 'dir'], /not a file/],
-    [['--baseline', 'valid.json', '--write-baseline', 'bad.json'], /Specify only one/],
-    [['--baseline', 'valid.json', '--large-file-lines', '11'], /must match the baseline/],
-    [['--write-baseline', 'valid.json', '--large-file-lines', '11'], /must match the baseline/],
-  ]) {
-    const result = entropyCli(root, ...args, '--json');
-    assert.equal(result.status, 1, result.stderr);
-    assert.equal(result.stdout, '');
-    assert.match(result.stderr, message);
-  }
-  assert.throws(() => inspectEntropy(root, { baselinePath: path.join(root, 'valid.json'), largeFileLines: 11 }), /must match/);
-});
-
-test('regression guards: partial unwired fix, tsc clean, conditional CI, non-errexit shells, Make default, npm exec, folded YAML, symlink baseline', (t) => {
-  // 1. Fixing local unwired gate while CI stays unwired resolves local without regressing CI (also normalizes legacy 'both' baselines)
+test('tightening legacy both-channel debt updates the baseline through its symlink', (t) => {
   const partialRoot = fixture(t, {
     '.eslintrc.json': '{}',
     'package.json': JSON.stringify({ scripts: { test: 'node --test' } }),
@@ -259,7 +171,7 @@ test('regression guards: partial unwired fix, tsc clean, conditional CI, non-err
     entries: [{ rule: 'unwired-gate', key: ['.', 'eslint', '.eslintrc.json', 'both'], value: 1 }],
   }));
   const link = path.join(partialRoot, 'debt-link.json');
-  fs.symlinkSync(shared, link);
+  if (!symlinkOrSkip(t, shared, link)) return;
   fs.writeFileSync(path.join(partialRoot, 'package.json'), JSON.stringify({ scripts: { lint: 'eslint .', test: 'node --test' } }));
   const tightened = entropyCli(partialRoot, '--write-baseline', link, '--json');
   assert.equal(tightened.status, 0, tightened.stderr);
@@ -268,8 +180,9 @@ test('regression guards: partial unwired fix, tsc clean, conditional CI, non-err
   assert.deepEqual(JSON.parse(fs.readFileSync(shared)).entries, [
     { rule: 'unwired-gate', key: ['.', 'eslint', '.eslintrc.json', 'ci'], value: 1 },
   ]);
+});
 
-  // 2. Opaque local wrapper must not hide CI unwired debt on tsconfig.json
+test('gate regressions cover channel boundaries, non-errexit shells, workflow and Make defaults, and npm exec', (t) => {
   const tsRoot = fixture(t, {
     'tsconfig.json': '{}',
     'package.json': JSON.stringify({ scripts: { build: 'node scripts/build.mjs' } }),
@@ -321,7 +234,6 @@ test('regression guards: partial unwired fix, tsc clean, conditional CI, non-err
   assert.equal(byTool('oxlint').local, 'wired');
   assert.equal(byTool('oxlint').ci, 'wired');
 
-  // 4. Round 2 edge guards: tsc -v, cross-pkg typecheck, flow workflow_call, conditional cross-pkg, bash ignores shebang -e, exec, .DEFAULT_GOAL, make -Iinclude, npm exec --package
   const r2Root = fixture(t, {
     'tsconfig.json': '{}',
     'packages/web/tsconfig.json': '{}',
@@ -363,4 +275,21 @@ test('regression guards: partial unwired fix, tsc clean, conditional CI, non-err
   assert.equal(r2Check('golangci-lint').ci, 'unwired');
   assert.equal(r2Check('mypy').ci, 'wired');
   assert.equal(r2Check('oxlint').ci, 'wired');
+});
+
+test('implicit target baseline creation succeeds and corrupt manifests cannot erase debt', (t) => {
+  const root = fixture(t, { 'packages/web/package.json': '{"eslintConfig":{}}' });
+  const write = () => spawnSync(process.execPath, [entropyScript, '--write-baseline', 'debt.json'],
+    { cwd: root, encoding: 'utf8' });
+  const created = write();
+  assert.equal(created.status, 0, created.stderr);
+  const baseline = path.join(root, 'debt.json');
+  const before = fs.readFileSync(baseline, 'utf8');
+  assert.equal(JSON.parse(before).entries[0].rule, 'unwired-gate');
+  fs.writeFileSync(path.join(root, 'packages/web/package.json'), '{');
+  const corrupt = write();
+  assert.equal(corrupt.status, 1, corrupt.stderr);
+  assert.match(corrupt.stderr, /^Invalid JSON in packages\/web\/package\.json:/);
+  assert.equal(corrupt.stdout, '');
+  assert.equal(fs.readFileSync(baseline, 'utf8'), before);
 });

@@ -97,10 +97,15 @@ function normalizeGateEntries(entries) {
 
 export function compareBaseline(baselinePath, baseline, current, gates) {
   const previous = new Map(normalizeGateEntries(baseline.entries).map((entry) => [id(entry), entry]));
-  const uncertain = new Map(gates.checks.map((check) => [
-    JSON.stringify([check.package, check.tool, check.config]),
-    check.findings.filter(({ code }) => code === 'unknown').map(({ channel }) => channel),
-  ]));
+  const exactChecks = new Map();
+  const unknownScopes = new Set();
+  for (const check of gates.checks) {
+    const scope = [check.package, check.tool];
+    const unknown = check.findings.filter(({ code }) => code === 'unknown')
+      .flatMap(({ channel }) => channel === 'both' ? ['local', 'ci'] : [channel]);
+    exactChecks.set(JSON.stringify([...scope, check.config]), new Set(unknown));
+    for (const channel of unknown) unknownScopes.add(JSON.stringify([...scope, channel]));
+  }
   const changes = { new: [], worsened: [], improved: [], resolved: [], indeterminate: [] };
   let unchanged = 0;
   for (const entry of normalizeGateEntries(current.entries)) {
@@ -113,9 +118,9 @@ export function compareBaseline(baselinePath, baseline, current, gates) {
       .push({ rule: entry.rule, key: entry.key, before: prior.value, after: entry.value });
   }
   for (const entry of [...previous.values()].sort(compareEntries)) {
-    const channel = entry.key[3];
-    const unknown = gateRules.has(entry.rule) && uncertain.get(JSON.stringify(entry.key.slice(0, 3)))
-      ?.some((item) => item === channel || item === 'both');
+    const [pkg, tool, config, channel] = entry.key;
+    const exact = exactChecks.get(JSON.stringify([pkg, tool, config]));
+    const unknown = gateRules.has(entry.rule) && (exact?.has(channel) ?? unknownScopes.has(JSON.stringify([pkg, tool, channel])));
     changes[unknown ? 'indeterminate' : 'resolved'].push(entry);
   }
   return {

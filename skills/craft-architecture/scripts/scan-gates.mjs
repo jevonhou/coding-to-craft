@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { posix, relative, sep } from 'node:path';
 import { walkFiles } from './entropy-core.mjs';
 import {
-  dynamic, invocation, join, lineAt, makeTargets, parseWorkflow, shellCommands, unquote,
+  dynamic, invocation, join, lineAt, makeTargets, normalizeMakeTarget, parseWorkflow, shellCommands, shellOptions, unquote,
 } from './gate-parsers.mjs';
 
 const configs = {
@@ -19,6 +19,9 @@ const configs = {
 const workflowFile = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const managers = /^(?:npm|pnpm|yarn|bun)$/;
 const shells = /^(?:bash|sh|zsh)$/;
+const makefiles = ['GNUmakefile', 'makefile', 'Makefile'];
+const npmAliases = new Map([['test', 'test'], ['t', 'test'], ['tst', 'test'],
+  ['start', 'start'], ['stop', 'stop'], ['restart', 'restart']]);
 const typecheck = /(?:^|[:-])type[-:]?check(?:$|[:-])/i;
 const finding = (code, channel, level = 'advisory') => ({ code, channel, level });
 
@@ -50,15 +53,12 @@ function gateTarget(command, args, dir) {
     ? explicit.includes(config) || ((command === 'tsc' || command === 'biome') && explicit.includes(pkg)) : pkg === dir;
 }
 
-function hasShortFlag(args, flag) {
-  return args.some((arg) => /^-[A-Za-z]+$/.test(arg) && arg.includes(flag));
-}
-
 export function scanGates(target) {
   const files = new Map([...walkFiles(target)].map((file) => [relative(target, file).split(sep).join('/'), file]));
   const read = (name) => fs.readFileSync(files.get(name), 'utf8');
   const checks = [];
   const packages = new Map();
+  const npmrcs = new Map();
   const makes = new Map();
   const workflows = new Map();
   const add = (dir, tool, config, intent = false) => checks.push({
@@ -76,21 +76,28 @@ export function scanGates(target) {
       let manifest;
       try {
         manifest = JSON.parse(source);
-      } catch {
-        manifest = {};
+      } catch (error) {
+        throw new Error(`Invalid JSON in ${file}: ${error.message}`);
       }
       const scripts = new Map(Object.entries(manifest?.scripts ?? {}).filter(([, value]) => typeof value === 'string')
         .map(([name, command]) => [name, { file, source: command,
           line: lineAt(source, source.indexOf(JSON.stringify(name), source.indexOf('"scripts"'))) }]));
       packages.set(dir, { manifest, scripts });
       if (manifest?.eslintConfig) add(dir, 'eslint', file + '#eslintConfig');
+    } else if (name === '.npmrc') {
+      const setting = [...read(file).matchAll(/^[ \t]*ignore-scripts[ \t]*=[ \t]*([^;#\r\n]*)/gm)].at(-1);
+      if (setting) npmrcs.set(dir, /^true$/i.test(unquote(setting[1].trim())));
     } else if (name === 'pyproject.toml') {
       for (const tool of new Set([...read(file).matchAll(/^\s*\[tool\.(ruff|mypy|pyright)(?:\.[\w.-]+)?\]/gm)].map((m) => m[1]))) {
         add(dir, tool, file);
       }
     } else if (name === 'Cargo.toml' && /^\s*\[(?:workspace\.)?lints\.clippy\]/m.test(read(file))) add(dir, 'clippy', file);
-    else if (/^(?:GNUmakefile|[Mm]akefile)$/.test(name)) makes.set(dir, makeTargets(file, read(file)));
-    else if (workflowFile.test(file)) workflows.set(file, parseWorkflow(read(file)));
+    else if (makefiles.includes(name)) {
+      const precedence = makefiles.indexOf(name);
+      if (precedence < (makes.get(dir)?.precedence ?? makefiles.length)) {
+        makes.set(dir, { ...makeTargets(file, read(file)), precedence });
+      }
+    } else if (workflowFile.test(file)) workflows.set(file, parseWorkflow(read(file)));
   }
 
   const triggeredWorkflows = [...workflows.entries()].filter(([, wf]) => !wf.reusableOnly);
@@ -99,8 +106,11 @@ export function scanGates(target) {
   function follow(id, run) {
     if (active.has(id)) return;
     active.add(id);
-    run();
-    active.delete(id);
+    try {
+      return run();
+    } finally {
+      active.delete(id);
+    }
   }
 
   function record(channel, point, state, reason, selects) {
@@ -127,25 +137,28 @@ export function scanGates(target) {
     }).map(([pkg]) => pkg);
   }
 
-  function runMake(dir, name, channel, masked, origin, forceUnknown = false) {
-    const target = makes.get(dir)?.targets.get(name);
+  function runMake(dir, rawName, channel, masked, origin, forceUnknown = false) {
+    const name = normalizeMakeTarget(rawName);
+    const make = makes.get(dir);
+    const target = make?.targets.get(name);
     if (!target) return;
     follow('make:' + dir + ':' + name, () => {
       for (const dep of target.deps) runMake(dir, dep, channel, masked, origin, forceUnknown);
+      const ignore = masked || make.ignoreAll || make.ignoredTargets.has(name);
       if (target.oneShell && target.recipes.length) {
         const first = target.recipes[0];
-        trace({ ...first, source: target.recipes.map(({ source }) => source).join('\n') }, dir, channel, masked, origin, false, forceUnknown);
-      } else for (const recipe of target.recipes) trace(recipe, dir, channel, masked, origin, false, forceUnknown);
+        trace({ ...first, source: target.recipes.map(({ source }) => source).join('\n') }, dir, channel, ignore, origin, false, forceUnknown);
+      } else for (const recipe of target.recipes) trace(recipe, dir, channel, ignore, origin, false, forceUnknown);
     });
   }
 
   function runScript(dir, name, channel, masked, origin, forceUnknown = false) {
     const script = packages.get(dir)?.scripts.get(name);
-    if (!script) return;
+    if (!script) return null;
     if (typecheck.test(name) && !/(?:--project|-p|-b|--build)\b/.test(script.source)) for (const check of checks) {
       if (check.package === dir && check.tool === 'tsc') check.intent = true;
     }
-    follow('package:' + script.file + ':' + name, () => trace(script, dir, channel, masked, origin, false, forceUnknown));
+    return follow('package:' + script.file + ':' + name, () => trace(script, dir, channel, masked, origin, false, forceUnknown));
   }
 
   function runWorkflow(file, conditional = false, origin = null) {
@@ -161,49 +174,90 @@ export function scanGates(target) {
     });
   }
 
-  function trace(point, dir, channel, masked = false, origin = null, initialFailFast = true, forceUnknown = false) {
+  function trace(point, dir, channel, masked, origin, failFast, forceUnknown, sourceCall = {}) {
     const commands = shellCommands(point.source);
     const uncertain = (cwd, at, broad = false) => record(channel, at, 'unknown', 'Opaque command or scope',
       (check) => check.package === cwd || (broad && (cwd === '.' || check.package.startsWith(cwd + '/'))));
-    if (dynamic.test(dir) || commands.some(({ args }) => /^(?:(?:if|then|for|while|case|until|function)$|[({]|\w+\(\))/.test(args[0]))) {
-      uncertain(dynamic.test(dir) ? '.' : dir, { ...point, origin }, dynamic.test(dir));
-      return;
-    }
-    let ignored = false;
-    let followed = false;
-    for (let index = commands.length - 1; index >= 0; index -= 1) {
-      const { next } = commands[index];
-      const fallback = commands[index + 1]?.args ?? [];
-      const noop = fallback.length === 1 && (fallback[0] === 'true' || (next === '||' && fallback[0] === ':'));
-      commands[index].ignored = ignored = (next === '&&' && ignored) || ((next === '||' || next === ';') && noop);
-      commands[index].followed = followed = (next === ';' || next === '\n') ? index < commands.length - 1
-        : next === '&&' && followed;
-    }
-    let failFast = initialFailFast;
-    for (const [index, { args: words, offset, next, ignored, followed }] of commands.entries()) {
+    const opaque = (at) => {
+      uncertain(dynamic.test(dir) ? '.' : dir, at, true);
+      return { dir, failFast: null, exited: false };
+    };
+    if (!commands || dynamic.test(dir)) return opaque({ ...point, origin });
+    let exited = false;
+    let returned = false;
+    let failed = false;
+    let status;
+    for (const [index, { args: words, offset, next, redirected, ignored, followed }] of commands.entries()) {
+      if (exited || returned) break;
+      const previous = commands[index - 1]?.next;
+      const onSuccess = previous === '&&';
+      const onFailure = previous === '||';
+      if ((onSuccess && status === false) || (onFailure && status === true)) continue;
+      const conditional = (onSuccess || onFailure) && status === undefined;
+      const isolated = previous === '|' || next === '|' || next === '&';
       const args = words.map(unquote);
       let isExec = false;
       while (/^(?:env|exec|[A-Za-z_]\w*=.*)$/.test(args[0])) {
-        if (args[0] === 'exec') isExec = true;
-        args.shift();
+        if (args.shift() !== 'exec') continue;
+        isExec = true;
+        while (/^(?:-[acl]+|--)$/.test(args[0])) {
+          const flag = args.shift();
+          if (flag === '--') break;
+          if (flag.includes('a')) args.shift();
+        }
       }
       let script = args.shift() ?? '';
       let command = posix.basename(script);
       let cwd = dir;
       const at = { file: point.file, line: point.line + lineAt(point.source, offset) - 1, origin };
       const caller = origin ?? { file: at.file, line: at.line };
-      const soft = masked || point.masked || ignored || (!failFast && followed && !isExec);
+      const exempt = sourceCall.exempt || next === '&&' || next === '||';
+      const replacesShell = isExec && Boolean(command);
+      const maskedByCaller = masked || point.masked;
+      const soft = maskedByCaller || (!replacesShell && (ignored || sourceCall.ignored
+        || (followed && (!failFast || exempt)) || (sourceCall.followed && (!failFast || sourceCall.exempt))));
+      if (!conditional && !isolated && (replacesShell || script === 'exit')) {
+        exited = true;
+        if (script === 'exit') {
+          if (args[0] !== undefined && /^\d+$/.test(args[0])) failed = Number(args[0]) !== 0;
+          else if (args[0] === undefined || args[0] === '$?') failed = status === false;
+        }
+      }
+      if (script === 'return' && sourceCall.sourced) {
+        if (conditional || isolated || (args[0] !== undefined && !/^\d+$/.test(args[0]) && args[0] !== '$?')) {
+          return opaque(at);
+        }
+        failed = args[0] === undefined || args[0] === '$?' ? status === false : Number(args[0]) !== 0;
+        returned = true;
+        break;
+      }
+      status = undefined;
+      if (script === 'false' && (!conditional || onSuccess)) status = false;
+      if (!redirected && /^(?:true|:)$/.test(script) && (!conditional || onFailure)) status = true;
+      if (!command || script === 'exit') continue;
       if (command === 'set') {
-        if (args.includes('+e') || args.join(' ') === '+o errexit') failFast = false;
-        if (/^-[euxo]*e[euxo]*$/.test(args[0]) || args.join(' ') === '-o errexit') failFast = true;
+        const options = shellOptions(args);
+        if (!isolated && options.failFast !== undefined) {
+          if (conditional && failFast !== options.failFast) return opaque(at);
+          failFast = options.failFast;
+        }
         continue;
+      }
+      if (!conditional && !isolated && status === false && failFast && !exempt) {
+        exited = true;
+        failed = true;
       }
       if (/^(?:echo|printf|test|true|false|:|\[)$/.test(command)) continue;
       if (command === 'node' && args.includes('--test')) continue;
-      if ((next === '||' && !ignored) || /^[|&]$/.test(next) || /^(?:\||\|\|)$/.test(commands[index - 1]?.next)
-          || dynamic.test(command)) { uncertain(dir, at); continue; }
+      if (command === 'eval' || dynamic.test(script)
+          || /^(?:(?:if|then|for|while|case|until|function)$|[({]|\w+\(\))/.test(words[0])) return opaque(at);
+      if ((next === '||' && !ignored && !replacesShell) || isolated || (onFailure && conditional)) {
+        if (command === 'source' || command === '.') return opaque(at);
+        uncertain(dir, at);
+        continue;
+      }
       if (command === 'cd') {
-        if (args.length !== 1 || dynamic.test(args[0])) { uncertain(dir, at, true); return; }
+        if (args.length !== 1 || dynamic.test(args[0]) || conditional) return opaque(at);
         dir = join(dir, args[0]);
         continue;
       }
@@ -229,14 +283,25 @@ export function scanGates(target) {
           continue;
         }
         if (!/^(?:exec|dlx|x)$/.test(verb)) {
-          const name = verb === 'run' || verb === 'run-script' ? rest[0] : verb;
+          const name = /^(?:run|run-script)$/.test(verb) ? rest[0] : command === 'npm' ? npmAliases.get(verb) : verb;
           for (const pkgDir of workspaceScope(call.dir, call.selectors, call.all)) {
-            if (dynamic.test(name)) uncertain(pkgDir, at);
-            else runScript(pkgDir, name, channel, soft, caller, forceUnknown);
+            const pkg = packages.get(pkgDir);
+            if (!name || name.startsWith('-') || dynamic.test(name)) uncertain(pkgDir, at);
+            else if (pkg?.scripts.has(name)) {
+              const rcIgnore = call.ignoreScripts ?? npmrcs.get(call.dir) ?? npmrcs.get(pkgDir) ?? false;
+              const hooks = command === 'npm' && !rcIgnore;
+              for (const scriptName of hooks ? ['pre' + name, name, 'post' + name] : [name]) {
+                const outcome = runScript(pkgDir, scriptName, channel, soft, caller, forceUnknown);
+                if (outcome?.failed) break;
+              }
+            } else if (!call.ifPresent) uncertain(pkgDir, at);
           }
           continue;
         }
-        if (call.selectors.length || call.all) { uncertain(call.dir, at, true); continue; }
+        if (call.selectors.length || call.all || !rest[0] || /^-/.test(rest[0]) || dynamic.test(rest[0])) {
+          uncertain(call.dir, at, true);
+          continue;
+        }
         cwd = call.dir;
         command = rest.shift();
         args.splice(0, args.length, ...rest);
@@ -248,19 +313,35 @@ export function scanGates(target) {
         command = args.shift();
       } else if (command === 'cargo' && args[0] === 'clippy') command = args.shift();
 
-      let shellFailFast = false;
-      const explicitShell = shells.test(command) || command === 'source' || command === '.';
-      if (explicitShell) {
-        shellFailFast = command === 'source' || command === '.' ? failFast
-          : hasShortFlag(args, 'e') || args.join(' ').includes('-o errexit');
-        script = args.includes('-c') ? '' : args.find((arg) => !arg.startsWith('-'));
-      }
+      const sourced = command === 'source' || command === '.';
+      const shell = shells.test(command) ? shellOptions(args) : null;
+      if (shell) script = shell.script;
+      if (sourced) script = args[args[0] === '--' ? 1 : 0];
       if (/\.sh$/.test(script) && !dynamic.test(script) && files.has(join(cwd, script))) {
         const file = join(cwd, script);
         const source = read(file);
         const shebangE = /^#![^\n]*\b(?:bash|sh|zsh)\s+-[A-Za-z]*e/.test(source);
-        const nextFailFast = explicitShell ? shellFailFast : shebangE;
-        follow('shell:' + file, () => trace({ file, line: 1, source }, cwd, channel, soft, caller, nextFailFast, forceUnknown));
+        const nextFailFast = sourced ? failFast : shell ? (shell.failFast ?? false) : shebangE;
+        const continuation = sourced ? { sourced: true, exempt, followed: followed || sourceCall.followed,
+          ignored: ignored || sourceCall.ignored } : undefined;
+        const result = follow('shell:' + file, () => trace(
+          { file, line: 1, source }, cwd, channel, sourced ? maskedByCaller : soft,
+          caller, nextFailFast, forceUnknown, continuation));
+        if (sourced) {
+          if (!result || result.failFast === null || (conditional
+              && (result.dir !== dir || result.failFast !== failFast || result.exited || result.returned))) return opaque(at);
+          ({ dir, failFast, exited } = result);
+          if (result.exited) failed = result.failed;
+          else if (result.returned) {
+            status = !result.failed;
+            if (result.failed && !conditional && !isolated && failFast && !exempt) {
+              exited = true;
+              failed = true;
+            }
+          }
+        }
+      } else if (sourced) {
+        return opaque(at);
       } else if (Object.hasOwn(configs, command)) {
         if (args.some((arg) => dynamic.test(arg))) { uncertain(cwd, at, true); continue; }
         const match = gateTarget(command, args, cwd);
@@ -273,9 +354,10 @@ export function scanGates(target) {
         const reason = forceUnknown ? command + ' runs conditionally'
           : command + (mask ? ' runs with failure masking' : ' runs');
         record(channel, at, state, reason, (check) => check.tool === command && match(check));
-      } else if (shells.test(command) || /^(?:!|eval|source|node|tsx|python[23]?|turbo|nx|just|task|tox|nox|xargs|cross-env)$/.test(command)
+      } else if (shells.test(command) || /^(?:!|node|tsx|python[23]?|turbo|nx|just|task|tox|nox|xargs|cross-env)$/.test(command)
           || /[\\/]/.test(script) || /(?:^|[-:_])(?:lint|check|verify|quality)(?:$|[-:_])/.test(command)) uncertain(cwd, at);
     }
+    return { dir, failFast, exited, returned, failed: failed || (!exited && !returned && status === false) };
   }
 
   const hasCiWorkflows = triggeredWorkflows.length > 0;

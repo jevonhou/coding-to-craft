@@ -36,7 +36,7 @@
 - **整个项目越写越难改，想彻底大扫除**：*“这个项目现在越写越乱、改一个小功能要动一堆地方，帮我全面体检一遍，先列出问题清单，再一步步整理干净。”*
 
 <details>
-<summary>进阶用户：手动命令行安装</summary>
+<summary>进阶用户：手动命令行安装（macOS / Linux Bash；Windows 请将 <code>skills/*</code> 复制到对应工具的 skills 目录）</summary>
 
 ```bash
 git clone https://github.com/jevonhou/coding-to-craft.git
@@ -87,7 +87,7 @@ ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
 1. **先跑客观体检，再动手改代码**：两套 Skill 都内置零依赖本地扫描脚本（仅需 `Node >= 18.13`），1 秒扫出 `transition: all`、触发布局抖动的 CSS 过渡属性、缺失 `prefers-reduced-motion`、无无障碍标签的图标按钮、超大文件、静态与字面量动态循环依赖、`v2`/`legacy` 新旧并存簇、深层 `../../../` 跨层引用，以及**纸面门禁/静默吞错检测**与**可接入 CI 的防置换债务棘轮基线**。
 2. **大白话也能精准触发**：完全不用背专业术语，随口吐槽使用感受或维护痛点，AI 就会自动匹配对应流程。
 3. **轻重分档 + 防误诊护栏**：根据你的表述自动分流为**局部精准根治**（绝不借机翻修无关页面）或**全项目系统大扫除**（支持隔离 `git worktree` 分批闭环）；内置根因护栏，防止拿转圈动画掩盖慢接口，也防止做无意义的目录搬家。
-4. **零注入、跨 Agent 通用**：纯按需加载 Skill + 只读脚本，没有全局 Rules、Hooks、MCP 常驻进程，也不产生任何网络请求。
+4. **零注入、跨 Agent 通用**：纯按需加载 Skill，扫描脚本默认只读（仅在显式传入 `--write-baseline` 时写出指定基线文件），没有全局 Rules、Hooks、MCP 常驻进程，也不产生任何网络请求。
 
 ---
 
@@ -100,12 +100,13 @@ ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app --json
 
-# 扫描代码库结构复杂度、纸面门禁与静默吞错
+# 扫描代码库结构复杂度、纸面门禁与静默吞错（纯报告模式；正常退出码 0，参数或配置解析失败退出码 1）
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --gates
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --large-file-lines 350 --gates --json
 
-# 冻结老项目历史债务并在 CI 中做防置换棘轮门禁（0=通过，2=出现回退并输出完整报告，1=参数或基线错误；相对基线路径按当前工作目录解析）
+# 冻结老项目历史债务并在 CI 中做防置换棘轮门禁
+# 退出码：0=无已确认回退（可能仍含 indeterminate 项），2=出现回退并输出完整报告，1=参数/基线/JSON 损坏错误；相对基线路径按当前工作目录解析
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --write-baseline /path/to/your-repo/.craft/entropy-baseline.json
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --baseline /path/to/your-repo/.craft/entropy-baseline.json
 ```
@@ -126,8 +127,8 @@ node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --bas
 - `duplicateBasenames`：在 `>= 3` 个目录重复出现的通用工具文件名（`utils`、`helpers`、`constants` 等）
 - `deepRelativeImports`：跨越 `>= 3` 层的 `../../../` 跨层相对导入
 - `unreferencedCandidates`：静态导入图中入度为 0 的疑似孤立模块候选（仅作人工核实线索，不纳入硬棘轮）
-- `--gates`（`gates`）：沿 `.github/workflows`、`package.json`、`Makefile` 与本地 `*.sh` 追踪 ESLint、Biome、Oxlint、TypeScript、Ruff、Mypy、Pyright、golangci-lint、Clippy 的真实调用链，揪出未接线（`unwired`）与静默吞错（`soft-masked`）的纸面门禁；无法静态证明的动态命令如实标 `unknown`，纯 IDE 用途 `tsconfig.json` 仅给 `verify-typecheck` 提示
-- `--write-baseline` / `--baseline`（`ratchet`）：基于全量未截断扫描数据与 Tarjan SCC 循环边的防置换棘轮基线（脱离行号漂移）；出现新增、加重或置换债务时退出码 `2` 并仍输出完整报告，收紧时仅在无回退的前提下原子落盘，且保留变为不透明脚本的 `indeterminate` 门禁债务
+- `--gates`（`gates`）：纯报告模式静态审计——沿 `.github/workflows`、`package.json`、`Makefile` 与本地 `*.sh` 追踪 ESLint、Biome、Oxlint、TypeScript、Ruff、Mypy、Pyright、golangci-lint、Clippy 的调用链，揪出未接线（`unwired`）与静默吞错（`soft-masked`）的纸面门禁；未建模或动态命令保守标 `unknown`，纯 IDE 用途 `tsconfig.json` 仅给 `verify-typecheck` 提示。`wired` 仅验证仓库内的静态接线与退出码传播，不代表已安装依赖、规则强度或分支保护配置
+- `--write-baseline` / `--baseline`（`ratchet`）：基于全量未截断扫描数据与 Tarjan SCC 循环边的防置换棘轮基线（脱离行号漂移）；出现新增、加重或置换债务时退出码 `2` 并仍输出完整报告，收紧时仅在无回退的前提下原子落盘，且保留变为不透明脚本的 `indeterminate` 门禁债务（`pass` 表示无已确认回退，仍可能包含 `indeterminate` 项）
 
 ---
 
@@ -156,7 +157,8 @@ coding-to-craft/
 ├── tests/
 │   ├── ux-motion.test.mjs
 │   ├── entropy.test.mjs
-│   └── gates-ratchet.test.mjs
+│   ├── gates-ratchet.test.mjs
+│   └── runtime-parity.test.mjs
 ├── package.json
 └── LICENSE
 ```

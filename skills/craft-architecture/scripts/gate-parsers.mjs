@@ -32,23 +32,37 @@ function yamlFields(rows) {
   const fields = new Map();
   for (const [row, ...children] of yamlGroups(rows)) {
     const match = /^(['"]?)([\w-]+)\1:(?:\s+(.*)|$)/.exec(row.text);
-    if (match) fields.set(match[2], { line: row.line, raw: match[3] ?? '', children });
+    if (match) fields.set(match[2], { line: row.line, indent: row.indent, raw: match[3] ?? '', children });
   }
   return fields;
 }
 
-function blockScalar(header, children) {
-  const lines = children.map(({ raw }) => raw.trimStart());
+function blockScalar({ raw: header, indent, children }) {
+  const width = /[1-9]/.exec(header.split('#')[0])?.[0];
+  const firstContent = children.find(({ text, indent: rowIndent }) => text && rowIndent > indent);
+  const margin = width ? indent + Number(width) : (firstContent?.indent ?? indent + 1);
+  const lines = [];
+  for (const { raw, text, indent: rowIndent } of children) {
+    if (!text) {
+      lines.push('');
+      continue;
+    }
+    if (rowIndent < margin) break;
+    lines.push(raw.slice(margin));
+  }
   if (header[0] !== '>') return lines.join('\n');
   let out = '';
   let blankRun = 0;
+  let previous = '';
   for (const line of lines) {
     if (!line) {
       blankRun += 1;
       continue;
     }
-    if (out) out += blankRun > 0 ? '\n'.repeat(blankRun) : ' ';
+    const moreIndented = /^\s/.test(line) || /^\s/.test(previous);
+    if (out) out += blankRun > 0 ? '\n'.repeat(blankRun) : (moreIndented ? '\n' : ' ');
     out += line;
+    previous = line;
     blankRun = 0;
   }
   return out;
@@ -125,7 +139,7 @@ export function parseWorkflow(source) {
         continue;
       }
       const style = /^[|>][1-9+-]{0,2}(?:\s*(?:#.*)?)?$/.test(run.raw);
-      const block = style ? blockScalar(run.raw, run.children) : yamlScalar(run.raw);
+      const block = style ? blockScalar(run) : yamlScalar(run.raw);
       const opaque = (!masked && (dynamic.test(jobMask) || dynamic.test(stepMask)))
         || (shell && !/^(?:bash|sh|zsh)$/.test(shell));
       const failFast = !shell || shell === 'bash' || shell === 'sh';
@@ -135,8 +149,14 @@ export function parseWorkflow(source) {
   return { reusableOnly, runs, calls };
 }
 
+export function normalizeMakeTarget(name) {
+  return name.replace(/^(?:\.\/)+/, '') || '.';
+}
+
 export function makeTargets(file, source) {
   const targets = new Map();
+  const ignoredTargets = new Set();
+  let sawIgnore = false;
   let defaultTarget = null;
   let explicitDefault = null;
   let recipes = [];
@@ -152,7 +172,7 @@ export function makeTargets(file, source) {
     if (/^\s*(?:#|$)/.test(raw)) continue;
     const goal = /^\s*\.DEFAULT_GOAL\s*(?::|\+|\?)?=\s*([^\s#]+)/.exec(raw);
     if (goal) {
-      explicitDefault = goal[1];
+      explicitDefault = normalizeMakeTarget(goal[1]);
       recipes = [];
       continue;
     }
@@ -160,36 +180,126 @@ export function makeTargets(file, source) {
     recipes = [];
     if (!rule || rule[2].includes('=')) continue;
     const deps = rule[2].replace(/\\\r?\n/g, ' ').trim().split(/\s+/).filter((name) => name && name !== '|');
+    const names = rule[1].trim().split(/\s+/);
+    if (names.includes('.IGNORE')) {
+      sawIgnore = true;
+      for (const dep of deps) ignoredTargets.add(normalizeMakeTarget(dep));
+    }
     if (rule[3]) recipes.push({ file, line, source: rule[3] });
-    for (const name of rule[1].trim().split(/\s+/)) {
-      targets.set(name, { deps, recipes, oneShell });
+    for (const rawName of names) {
+      if (rawName === '.IGNORE') continue;
+      const name = normalizeMakeTarget(rawName);
+      targets.set(name, { deps: deps.map(normalizeMakeTarget), recipes, oneShell });
       if (!defaultTarget && !(name.startsWith('.') && !name.includes('/')) && !name.includes('%')) {
         defaultTarget = name;
       }
     }
   }
-  return { targets, defaultTarget: explicitDefault ?? defaultTarget };
+  return { targets, defaultTarget: explicitDefault ?? defaultTarget, ignoreAll: sawIgnore && ignoredTargets.size === 0, ignoredTargets };
+}
+
+function heredocDelimiter(word) {
+  let delimiter = '';
+  for (const [part] of word.matchAll(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^'"\\]+/g)) {
+    if (part.startsWith("'")) delimiter += part.slice(1, -1);
+    else if (part.startsWith('\\')) delimiter += part.slice(1);
+    else {
+      const quoted = part.startsWith('"');
+      const value = quoted ? part.slice(1, -1) : part;
+      if (/\$(?:[\w{(@*?#!$-]|\[)|\x60/.test(value.replace(/\\[\s\S]/g, ''))) return null;
+      if (!quoted && /[()]/.test(value)) return null;
+      delimiter += quoted ? value.replace(/\\([$"\\\x60])/g, '$1') : value;
+    }
+  }
+  return delimiter;
+}
+
+function skipHeredoc(source, start, { delimiter, stripTabs }) {
+  while (start < source.length) {
+    const newline = source.indexOf('\n', start);
+    const end = newline === -1 ? source.length : newline;
+    const line = source.slice(start, end).replace(/\r$/, '');
+    if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) return Math.min(end + 1, source.length);
+    if (newline === -1) break;
+    start = end + 1;
+  }
+  return -1;
 }
 
 export function shellCommands(source) {
   const commands = [];
-  let command = { args: [], offset: 0, next: '' };
-  const tokens = /\\\r?\n|[^\S\n]+|#[^\n]*|&&|\|\||[;\n|&]|(?:'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\[^\n]|[^\s;&|'"\\])+/g;
-  for (const token of source.matchAll(tokens)) {
-    const word = token[0];
+  const heredocs = [];
+  let command = { args: [], offset: null, next: '', redirected: false };
+  let redirect = '';
+  const tokens = /\\\r?\n|[^\S\r\n]+|#[^\n]*|&&|\|\||(?<redirect>&>>?|\d*(?:<<<|<<-?|<>|<&|>>|>&|>\||[<>]))|[;|&]|\r?\n|(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[^\n]|[^\s;&|<>'"\\])+/y;
+  while (tokens.lastIndex < source.length) {
+    const token = tokens.exec(source);
+    if (!token) return null;
+    const word = token[0] === '\r\n' ? '\n' : token[0];
     if (word !== '\n' && /^(?:\s|\\\r?\n|#)/.test(word)) continue;
     if (/^(?:&&|\|\||[;\n|&])$/.test(word)) {
-      if (!command.args.length) continue;
-      command.next = word;
-      commands.push(command);
-      command = { args: [], offset: 0, next: '' };
+      if (redirect) return null;
+      if (command.offset !== null) {
+        command.next = word;
+        commands.push(command);
+        command = { args: [], offset: null, next: '', redirected: false };
+      }
+      // Here-documents are read in redirect order after the physical command line.
+      if (word === '\n') for (const heredoc of heredocs.splice(0)) {
+        const end = skipHeredoc(source, tokens.lastIndex, heredoc);
+        if (end === -1) return null;
+        tokens.lastIndex = end;
+      }
+    } else if (token.groups.redirect) {
+      if (redirect) return null;
+      redirect = word;
+      command.offset ??= token.index;
+      command.redirected = true;
+    } else if (redirect) {
+      if (/^\d*<<-?$/.test(redirect)) {
+        const delimiter = heredocDelimiter(word);
+        if (delimiter === null) return null;
+        heredocs.push({ delimiter, stripTabs: redirect.endsWith('-') });
+      }
+      redirect = '';
     } else {
-      if (!command.args.length) command.offset = token.index;
+      command.offset ??= token.index;
       command.args.push(word);
     }
   }
-  if (command.args.length) commands.push(command);
+  if (redirect || heredocs.length) return null;
+  if (command.offset !== null) commands.push(command);
+  let followed = false;
+  let ignored = false;
+  for (let index = commands.length - 1; index >= 0; index -= 1) {
+    const current = commands[index];
+    const after = commands[index + 1];
+    const next = current.next;
+    const [verb = '', status] = after?.args ?? [];
+    const preservesStatus = unquote(verb) === 'exit' && !after.redirected && (status === undefined || /^\$\?$|^"\$\?"$/.test(status));
+    const andOr = next === '&&' || next === '||';
+    followed = andOr ? followed : Boolean(after && !preservesStatus && /^[;\n]$/.test(next));
+    ignored = next === '&&' ? ignored
+      : next === '||' && !after?.redirected && after?.args.length === 1 && /^(?:true|:)$/.test(unquote(verb));
+    Object.assign(current, { followed, ignored });
+  }
   return commands;
+}
+
+export function shellOptions(args) {
+  let failFast;
+  let index = 0;
+  for (; index < args.length; index += 1) {
+    const option = args[index];
+    if (option === '--') { index += 1; break; }
+    if (/^--(?:noprofile|norc)$/.test(option)) continue;
+    if (!/^[+-][A-Za-z]+$/.test(option)) break;
+    const enable = option.startsWith('-');
+    if (enable && option.includes('c')) return { failFast };
+    if (option.includes('e')) failFast = enable;
+    if (option.includes('o') && args[++index] === 'errexit') failFast = enable;
+  }
+  return { failFast, script: args[index] };
 }
 
 export function invocation(command, args, dir) {
@@ -197,6 +307,8 @@ export function invocation(command, args, dir) {
   const selectors = [];
   let all = false;
   let execMode = false;
+  let ignoreScripts;
+  let ifPresent = false;
   for (let index = 0; index < args.length; index += 1) {
     const [flag, value] = args[index].split(/=(.*)/s);
     if (flag === '--') {
@@ -205,9 +317,14 @@ export function invocation(command, args, dir) {
     }
     if (/^(?:--prefix|-C|--dir|--cwd|--directory)$/.test(flag)) dir = join(dir, unquote(value ?? args[++index] ?? ''));
     else if (/^(?:--workspace|--filter|-F)$/.test(flag) || (command === 'npm' && flag === '-w')
-        || (command === 'yarn' && flag === 'workspace' && index === 0)) selectors.push(unquote(value ?? args[++index] ?? ''));
+        || (command === 'yarn' && flag === 'workspace' && !rest.length)) selectors.push(unquote(value ?? args[++index] ?? ''));
     else if (/^(?:--workspaces|--recursive|-r|-ws)$/.test(flag)) all = true;
-    else if (execMode && /^(?:--package|-p)$/.test(flag)) {
+    else if (command !== 'make' && /^(?:--silent|-s|--quiet|-q|--if-present|--no-audit|--no-fund|--ignore-scripts)$/.test(flag)) {
+      if (flag === '--ignore-scripts') ignoreScripts = value !== 'false';
+      if (flag === '--if-present') ifPresent = value !== 'false';
+    } else if (command !== 'make' && /^(?:--loglevel|--userconfig)$/.test(flag)) {
+      if (value === undefined) index += 1;
+    } else if (execMode && /^(?:--package|-p)$/.test(flag)) {
       if (value === undefined) index += 1;
     } else if (execMode && /^(?:-y|--yes|--no)$/.test(flag)) continue;
     else {
@@ -215,5 +332,5 @@ export function invocation(command, args, dir) {
       rest.push(args[index]);
     }
   }
-  return { dir, selectors, all, rest };
+  return { dir, selectors, all, rest, ignoreScripts, ifPresent };
 }

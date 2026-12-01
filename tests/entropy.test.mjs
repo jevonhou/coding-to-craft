@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { scanEntropy } from '../skills/craft-architecture/scripts/scan-entropy.mjs';
+import { inspectEntropy, scanEntropy } from '../skills/craft-architecture/scripts/scan-entropy.mjs';
 import { scanUxMotion } from '../skills/craft-ux-motion/scripts/scan-ux-motion.mjs';
 
 const uxScript = fileURLToPath(new URL('../skills/craft-ux-motion/scripts/scan-ux-motion.mjs', import.meta.url));
 const entropyScript = fileURLToPath(new URL('../skills/craft-architecture/scripts/scan-entropy.mjs', import.meta.url));
+
+const entropyCli = (root, ...args) => spawnSync(process.execPath, [entropyScript, root, ...args], { cwd: root, encoding: 'utf8' });
 
 function fixture(t, files) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'craft-scanners-'));
@@ -20,6 +22,17 @@ function fixture(t, files) {
     fs.writeFileSync(filename, source);
   }
   return root;
+}
+
+function symlinkOrSkip(t, target, link) {
+  try {
+    fs.symlinkSync(target, link);
+    return true;
+  } catch (error) {
+    if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+    t.skip('Windows symlink creation requires additional privileges');
+    return false;
+  }
 }
 
 test('entropy scanner reports all six metrics and canonicalizes overlapping import cycles', (t) => {
@@ -176,7 +189,7 @@ test('entropy CLI reports full counts and capped lists, with a lower bound for c
   });
 });
 
-test('both CLIs return clean JSON through a symlink and reject invalid targets', (t) => {
+test('both CLIs return clean JSON through a symlink and reject invalid targets', async (t) => {
   const root = fixture(t, {
     'a.css': '.button { transition: all 250ms; }',
     'b.css': '.button { transition: opacity 200ms; }',
@@ -187,14 +200,16 @@ test('both CLIs return clean JSON through a symlink and reject invalid targets',
     [entropyScript, ['--large-file-lines', '1', '--top', '1'], scanEntropy(root, { largeFileLines: 1, top: 1 })],
   ];
   for (const [script, options, expected] of cases) {
-    const alias = path.join(root, `link-${path.basename(script)}`);
-    fs.symlinkSync(script, alias);
-    const result = spawnSync(process.execPath, [alias, '--json', ...options], { cwd: root, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stderr, '');
-    const report = JSON.parse(result.stdout);
-    assert.deepEqual(report, expected);
-    if (script === uxScript) assert.equal(report.truncated, true);
+    await t.test(path.basename(script), (linkTest) => {
+      const alias = path.join(root, `link-${path.basename(script)}`);
+      if (!symlinkOrSkip(linkTest, script, alias)) return;
+      const result = spawnSync(process.execPath, [alias, '--json', ...options], { cwd: root, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, '');
+      const report = JSON.parse(result.stdout);
+      assert.deepEqual(report, expected);
+      if (script === uxScript) assert.equal(report.truncated, true);
+    });
 
     for (const target of [path.join(root, 'missing'), path.join(root, 'a.css')]) {
       const invalid = spawnSync(process.execPath, [script, target, '--json'], { encoding: 'utf8' });
@@ -224,4 +239,109 @@ test('Markdown CLI reports group UX findings and qualify unreferenced candidates
   const entropy = spawnSync(process.execPath, [entropyScript, root], { encoding: 'utf8' });
   assert.equal(entropy.status, 0, entropy.stderr);
   assert.match(entropy.stdout, /## Unreferenced candidates \(verify against dynamic imports\)\n- `orphan\.ts`/);
+});
+
+test('baseline creation records every cycle edge and debt entry before display caps and creates parent directories', (t) => {
+  const root = fixture(t, {
+    ...Object.fromEntries(Array.from({ length: 32 }, (_, index) => [
+      'cycle-' + index + '.ts', "import './cycle-" + index + "';\nimport './cycle-" +
+        ((index + 1) % 32) + "';\nimport '../../../missing';\n",
+    ])),
+    'cycle-z.ts': "// bridge\nimport './cycle-z';\nimport './cycle-0';\nimport './orphan';\n",
+    'orphan.ts': 'export {};', 'unreferenced.ts': 'export {};',
+    'model/item.py': '', 'model/itemV2.py': '',
+    'one/utils.py': '', 'two/utils.py': '', 'three/utils.py': '',
+  });
+  const created = entropyCli(root, '--write-baseline', '.craft/debt.json', '--large-file-lines', '3', '--top', '0', '--json');
+  assert.equal(created.status, 0, created.stderr);
+  const report = JSON.parse(created.stdout);
+  assert.equal(report.gates.summary.totalChecks, 0);
+  assert.equal(report.circularDependencies.length, 30);
+  assert.equal(report.deepRelativeImports.length, 30);
+  const { formatVersion, policyVersion, largeFileLines, entries } = JSON.parse(fs.readFileSync(path.join(root, '.craft/debt.json')));
+  assert.deepEqual([formatVersion, policyVersion, largeFileLines], [1, 1, 3]);
+  const keys = (rule) => entries.filter((entry) => entry.rule === rule).map(({ key }) => key);
+  assert.equal(keys('cycle-edge').length, 65);
+  assert.ok(keys('cycle-edge').some(([from, to]) => from === 'cycle-z.ts' && to === 'cycle-z.ts'));
+  assert.ok(keys('cycle-edge').every(([from, to]) => from !== 'cycle-z.ts' || to === 'cycle-z.ts'));
+  assert.equal(keys('deep-import').length, 32);
+  assert.deepEqual(keys('parallel-suffix'), [['model', 'item', 'model/item.py'], ['model', 'item', 'model/itemV2.py']]);
+  assert.deepEqual(keys('duplicate-basename'), [['utils', 'one'], ['utils', 'three'], ['utils', 'two']]);
+  assert.deepEqual(keys('large-file'), [['cycle-z.ts']]);
+  assert.equal(entries.length, 103);
+});
+
+test('ratchet passes line shifts and reports new, worsened and swapped debt with --top 0', (t) => {
+  const root = fixture(t, { 'big.py': '\n'.repeat(5), 'a.ts': "// leading\nimport '../../../a';\n", 'old.py': '\n'.repeat(6) });
+  const baseline = path.join(root, 'debt.json');
+  assert.equal(entropyCli(root, '--write-baseline', baseline, '--large-file-lines', '4').status, 0);
+  const original = fs.readFileSync(baseline, 'utf8');
+  fs.writeFileSync(path.join(root, 'a.ts'), "import '../../../a';\n// trailing\n");
+  const initial = inspectEntropy(root, { baselinePath: baseline, top: 0 });
+  assert.deepEqual(initial.ratchet.summary, { new: 0, worsened: 0, unchanged: 3, improved: 0, resolved: 0, indeterminate: 0 });
+  assert.equal(initial.thresholds.largeFileLines, 4);
+  fs.writeFileSync(path.join(root, 'big.py'), '\n'.repeat(6));
+  fs.renameSync(path.join(root, 'old.py'), path.join(root, 'replacement.py'));
+  fs.appendFileSync(path.join(root, 'a.ts'), "import '../../../a';\n");
+  const args = ['--top', '0', '--json'];
+  for (const flag of ['--baseline', '--write-baseline']) {
+    const result = entropyCli(root, flag, baseline, ...args);
+    assert.equal(result.status, 2, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.largeFiles, []);
+    assert.deepEqual(report.ratchet.new, [{ rule: 'large-file', key: ['replacement.py'], value: 6 }]);
+    assert.deepEqual(report.ratchet.worsened, [
+      { rule: 'deep-import', key: ['a.ts', '../../../a'], before: 1, after: 2 },
+      { rule: 'large-file', key: ['big.py'], before: 5, after: 6 },
+    ]);
+    assert.deepEqual(report.ratchet.resolved, [{ rule: 'large-file', key: ['old.py'], value: 6 }]);
+    assert.equal(fs.readFileSync(baseline, 'utf8'), original);
+  }
+  assert.match(entropyCli(root, '--baseline', baseline).stdout, /## Debt ratchet: regressed/);
+});
+
+test('baseline flags reject mismatches, invalid schemas, directories and missing files', (t) => {
+  const root = fixture(t, {
+    'valid.json': '{"formatVersion":1,"policyVersion":1,"largeFileLines":10,"entries":[]}',
+    'bad.json': '{"formatVersion":1,"policyVersion":1,"largeFileLines":10,"entries":[{"rule":"cycle-edge","key":["a"],"value":1}]}',
+    'broken.json': '{', 'dir/.keep': '',
+  });
+  for (const [args, message] of [
+    [['--baseline'], /requires a file path/],
+    [['--baseline', 'missing.json'], /ENOENT/],
+    [['--baseline', 'bad.json'], /invalid entry/],
+    [['--baseline', 'broken.json'], /expected valid JSON/],
+    [['--write-baseline', 'dir'], /not a file/],
+    [['--baseline', 'valid.json', '--write-baseline', 'bad.json'], /Specify only one/],
+    [['--baseline', 'valid.json', '--large-file-lines', '11'], /must match the baseline/],
+    [['--write-baseline', 'valid.json', '--large-file-lines', '11'], /must match the baseline/],
+  ]) {
+    const result = entropyCli(root, ...args, '--json');
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, message);
+  }
+  assert.throws(() => inspectEntropy(root, { baselinePath: path.join(root, 'valid.json'), largeFileLines: 11 }), /must match/);
+});
+
+test('tightening records improvements and retains both kinds of opaque gate debt', (t) => {
+  const root = fixture(t, { '.eslintrc.json': '{}', 'biome.json': '{}', 'big.py': '\n'.repeat(5),
+    'package.json': JSON.stringify({ scripts: { lint: 'biome check . || true' } }) });
+  const baseline = path.join(root, 'debt.json');
+  assert.equal(entropyCli(root, '--write-baseline', baseline, '--large-file-lines', '2').status, 0);
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { lint: 'node scripts/check.mjs' } }));
+  fs.writeFileSync(path.join(root, 'big.py'), '\n'.repeat(3));
+  const result = entropyCli(root, '--write-baseline', baseline, '--json');
+  assert.equal(result.status, 0, result.stderr);
+  const { ratchet } = JSON.parse(result.stdout);
+  assert.deepEqual(ratchet.summary, { new: 0, worsened: 0, unchanged: 0, improved: 1, resolved: 0, indeterminate: 2 });
+  assert.deepEqual(ratchet.indeterminate.map(({ rule }) => rule), ['soft-masked-gate', 'unwired-gate']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(baseline)).entries, [
+    { rule: 'large-file', key: ['big.py'], value: 3 }, ...ratchet.indeterminate,
+  ]);
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { lint: 'eslint . && biome check .' } }));
+  const tightened = entropyCli(root, '--write-baseline', baseline, '--json');
+  assert.equal(tightened.status, 0, tightened.stderr);
+  assert.equal(JSON.parse(tightened.stdout).ratchet.summary.resolved, 2);
+  assert.equal(JSON.parse(fs.readFileSync(baseline)).entries.length, 1);
 });

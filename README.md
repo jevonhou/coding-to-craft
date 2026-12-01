@@ -38,7 +38,7 @@ You never need to memorize commands or jargon — talk like a normal user and th
 - **Whole-project spring cleaning**: *"This project is getting harder to change and small edits touch too many files — scan everything, list the hotspots, and clean it up step by step."*
 
 <details>
-<summary>Manual CLI installation (for advanced users)</summary>
+<summary>Manual CLI installation (macOS / Linux Bash; on Windows copy <code>skills/*</code> into your agent's skills directory)</summary>
 
 ```bash
 git clone https://github.com/jevonhou/coding-to-craft.git
@@ -89,7 +89,7 @@ ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
 1. **Objective Pre-Scan First**: Both skills run fast, zero-dependency local scripts (`Node >= 18.13`) before editing a single line — surfacing `transition: all`, layout-thrashing CSS transitions, missing `prefers-reduced-motion`, unlabeled icon buttons, oversized files, static & literal dynamic import cycles, `v2`/`legacy` parallel file clusters, deep `../../../` imports, **unwired/soft-masked paper linters**, and **line-number-free debt ratchet baselines** for CI.
 2. **Everyday Friction Triggers**: No design or architecture jargon required. Mentioning a real annoyance automatically triggers the right workflow.
 3. **Scope Tiering & Guardrails**: Automatically scales from a **Targeted Fix** (touches only the reported flow/module) to a **Full-Product Audit** (or isolated `git worktree` overhaul). Built-in root-cause guardrails stop agents from papering over slow APIs with spinners or doing cosmetic directory shuffles.
-4. **Zero Injection & Tool-Agnostic**: Pure on-demand skills with read-only scanners — no global rules, no hooks, no MCP daemons, no network calls.
+4. **Zero Injection & Tool-Agnostic**: Pure on-demand skills with scanners that are read-only by default (`--write-baseline` writes only the requested baseline file) — no global rules, no hooks, no MCP daemons, no network calls.
 
 ---
 
@@ -102,12 +102,14 @@ Both scanners run directly in your terminal or CI with zero `npm install`:
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app --json
 
-# Scan codebase for structural entropy, paper linters & soft-masked gates
+# Scan codebase for structural entropy, paper linters & soft-masked gates (report-only; exits 0 on valid targets, 1 on parse/input error)
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --gates
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --large-file-lines 350 --gates --json
 
-# Freeze legacy debt & enforce a line-number-free ratchet in CI (exit 0 = pass, 2 = regressed, 1 = error; relative baseline paths resolve from cwd)
+# Freeze legacy debt & enforce a line-number-free ratchet in CI
+# Exit codes: 0 = no confirmed regression (may include indeterminate items), 2 = regressed (full report printed), 1 = error
+# Relative baseline paths resolve from cwd
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --write-baseline /path/to/your-repo/.craft/entropy-baseline.json
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --baseline /path/to/your-repo/.craft/entropy-baseline.json
 ```
@@ -128,8 +130,8 @@ node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --bas
 - `duplicateBasenames` — Generic utility filenames (`utils`, `helpers`, `constants`, etc.) scattered across `>= 3` directories
 - `deepRelativeImports` — Cross-layer `../../../` parent traversals
 - `unreferencedCandidates` — Static zero-in-degree module candidates to audit for dead code (advisory only)
-- `--gates` (`gates`) — Paper-linter & failure-masking audit across `.github/workflows`, `package.json`, `Makefile`, and local `*.sh` call chains for ESLint, Biome, Oxlint, TypeScript, Ruff, Mypy, Pyright, golangci-lint, and Clippy (`unwired`, `soft-masked`, `unknown`, and `verify-typecheck` advisory for IDE-only `tsconfig.json`)
-- `--write-baseline` / `--baseline` (`ratchet`) — Full untruncated, line-number-free debt ratchet (including Tarjan SCC cycle edges and gate debt) that blocks new, worsened, or swapped debt with exit code `2` while printing the full report, tightens atomically only when clean, and preserves `indeterminate` opaque gate debt
+- `--gates` (`gates`) — Report-only static audit of `.github/workflows`, `package.json`, `Makefile`, and local `*.sh` call chains for ESLint, Biome, Oxlint, TypeScript, Ruff, Mypy, Pyright, golangci-lint, and Clippy (`unwired`, `soft-masked`, `unknown`, and `verify-typecheck` advisory for IDE-only `tsconfig.json`). Verifies in-repo command wiring and exit-status propagation only (not tool installation, rule effectiveness, or branch protection)
+- `--write-baseline` / `--baseline` (`ratchet`) — Full untruncated, line-number-free debt ratchet (including Tarjan SCC cycle edges and gate debt) that exits `2` on new, worsened, or swapped debt while printing the full report, tightens atomically only when clean, and preserves `indeterminate` opaque gate debt (note: `pass` means no confirmed regression and may still include `indeterminate` entries)
 
 ---
 
@@ -158,7 +160,8 @@ coding-to-craft/
 ├── tests/
 │   ├── ux-motion.test.mjs
 │   ├── entropy.test.mjs
-│   └── gates-ratchet.test.mjs
+│   ├── gates-ratchet.test.mjs
+│   └── runtime-parity.test.mjs
 ├── package.json
 └── LICENSE
 ```

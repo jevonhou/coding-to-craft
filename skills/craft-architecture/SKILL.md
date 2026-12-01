@@ -42,6 +42,7 @@ Scale scope strictly to what the user requested:
 Before proposing refactors, run the bundled zero-dependency scanner to ground the plan in real numbers:
 
 ```bash
+# Read-only report mode (always exits 0 on valid targets; prints unwired/soft-masked findings without failing CI)
 node <this-skill-dir>/scripts/scan-entropy.mjs <target-path> --gates
 ```
 
@@ -50,7 +51,7 @@ Optional mechanical ratchet workflow (run from `<target-path>`, or pass a path i
 # 1. Freeze legacy debt (or tighten an existing baseline when clean; refuses overwrite on regression)
 node <this-skill-dir>/scripts/scan-entropy.mjs . --write-baseline .craft/entropy-baseline.json
 
-# 2. Enforce in CI / pre-commit (exit 0 = pass, exit 2 = new/worsened debt with full report, exit 1 = error)
+# 2. Enforce in CI / pre-commit (exit 0 = no confirmed regression [may still contain indeterminate items], exit 2 = new/worsened debt with full report, exit 1 = error)
 node <this-skill-dir>/scripts/scan-entropy.mjs . --baseline .craft/entropy-baseline.json
 ```
 
@@ -61,7 +62,7 @@ Inspect its factual signals:
 - **Duplicate utility basenames** scattered across sibling directories
 - **Unreferenced module candidates** (zero static incoming edges — advisory only; verify dynamic imports/entrypoints before deletion)
 - **Deep relative imports** (`../../../` cross-layer reach-ins)
-- **Paper linters & soft-masked gates** (`--gates`, auto-enabled with `--baseline`): traces `.github/workflows` → `package.json` / `Makefile` → `*.sh` call chains for ESLint, Biome, Oxlint, TypeScript, Ruff, Mypy, Pyright, golangci-lint, and Clippy to flag `unwired` configs and `soft-masked` checks (`continue-on-error: true`, `|| true`, `|| :`, `; true`, `set +e`, `--exit-zero`). Dynamic or opaque wrappers are reported honestly as `unknown` (and retained as `indeterminate` on ratchet tightening so debt is never silently erased).
+- **Paper linters & soft-masked gates** (`--gates`, auto-enabled with `--baseline`): statically traces `.github/workflows` → `package.json` / `Makefile` → `*.sh` call chains for ESLint, Biome, Oxlint, TypeScript, Ruff, Mypy, Pyright, golangci-lint, and Clippy to flag `unwired` configs and `soft-masked` checks (`continue-on-error: true`, `|| true`, `|| :`, non-`errexit` masked commands, `&&`-exempt masked failures, `.IGNORE`, `--exit-zero`). Dynamic or unmodeled wrappers are reported conservatively as `unknown` (and retained as `indeterminate` on ratchet tightening). Note: `wired` verifies static command wiring and exit-status propagation within repository files only — it does not prove tool installation, rule quality, PR trigger coverage, or branch-protection settings.
 
 ---
 

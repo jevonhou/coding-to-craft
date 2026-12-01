@@ -14,7 +14,7 @@ export function inspectEntropy(targetDir = '.', { largeFileLines, top = 15, gate
   return inspect(targetDir, { largeFileLines, top, gates }, baselinePath, baseline).report;
 }
 
-function inspect(targetDir, { largeFileLines, top = 15, gates = false }, baselinePath, baseline) {
+function inspect(targetDir = '.', { largeFileLines, top = 15, gates = false }, baselinePath, baseline) {
   if (baseline && largeFileLines !== undefined && largeFileLines !== baseline.largeFileLines) {
     throw new Error(`large-file-lines must match the baseline (${baseline.largeFileLines})`);
   }

@@ -34,10 +34,10 @@ A refactoring batch is **NOT complete** until every box holds:
 When a repository has too much legacy debt to zero out in one sitting, lock the floor before refactoring:
 1. **Freeze baseline**: `node <skill-dir>/scripts/scan-entropy.mjs . --write-baseline .craft/entropy-baseline.json`
 2. **Gate every PR / batch**: `node <skill-dir>/scripts/scan-entropy.mjs . --baseline .craft/entropy-baseline.json`
-   - Exit `0`: no new or worsened debt (line-number shifts do not false-fail).
-   - Exit `2`: new, worsened, or swapped debt detected (full report still printed for inspection).
-   - Exit `1`: invalid CLI args, unreadable/corrupt baseline, or mismatched `--large-file-lines` threshold.
-3. **Tighten after payoff**: Re-run `--write-baseline .craft/entropy-baseline.json` after each clean batch. It atomically lowers the baseline only when there are zero regressions and preserves `indeterminate` gate entries (when a check becomes dynamically wrapped/opaque) so debt cannot be silently washed out.
+   - Exit `0`: no confirmed new or worsened debt (`ratchet.status === "pass"` — line-number shifts do not false-fail; note `pass` may still include `indeterminate` items where a check became dynamically wrapped/opaque).
+   - Exit `2`: new, worsened, or swapped debt detected (full report still printed for inspection). Standalone `--gates` without `--baseline` is report-only and does not exit `2`.
+   - Exit `1`: invalid CLI args, unreadable/corrupt baseline or `package.json`, or mismatched `--large-file-lines` threshold.
+3. **Tighten after payoff**: Re-run `--write-baseline .craft/entropy-baseline.json` after each clean batch. It atomically lowers the baseline only when there are zero regressions and preserves `indeterminate` gate entries (including across config renames within the same package & tool) so debt cannot be silently washed out. Note: static `wired` verifies in-repo call chains and exit-status propagation only, not tool installation, rule effectiveness, or branch-protection settings.
 
 ## 4. Before / After Report Template
 
