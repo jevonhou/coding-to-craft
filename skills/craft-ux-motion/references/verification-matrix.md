@@ -13,7 +13,16 @@ Before reporting a `craft-ux-motion` pass complete, verify every applicable row 
 | **Reduced Motion** | Enable `prefers-reduced-motion: reduce` (OS or DevTools emulation) | Spatial slides/scales/bounces degrade cleanly to instant or minimal opacity transitions; no broken state callbacks waiting on `transitionend` |
 | **Interruptibility** | Rapidly toggle, re-open mid-close, or switch tabs mid-animation | State settles cleanly on the latest user intent without flicker or stuck overlays |
 
-## 2. Before / After Report Template
+## 2. Core Interaction 4-State Loop (Mandatory for Stateful Flows)
+
+**Landing-state screenshots or merely opening a trigger menu never count as live verification.** Any flow involving text input, option/mention selection, overlays, forms, or conditional UI must be exercised end-to-end through every applicable state (mark genuinely absent branches `N/A` per flow; never silently skip):
+
+1. **Idle** — Default resting state and focus readiness.
+2. **Committed Input / Selection** — Perform the actual input **and/or** commit a real selection (e.g., typing text, picking a dropdown/mention item, or adding a tag), confirming the committed value persists, interactive controls stay operable, and conditional overlays/mirrors do not block ongoing input *(audit pixel-level visual stacking/clipping with `preflight-visual`)*.
+3. **Validation / Warning / Error** *(mark `N/A` only for controls with no validation/guard/error branch)* — Deliberately trigger a real validation, guard, or error state; verify `role="status"` / `role="alert"` feedback appears at the right moment, never traps the user, and offers a clear recovery path.
+4. **Recovery** — Execute dismiss, clear, undo, or recovery actions (e.g., `Esc → clear → re-trigger`), confirming state resets cleanly and re-triggering works without deadlocks or stale overlays.
+
+## 3. Before / After Report Template
 
 Include a concise summary when delivering a polish pass:
 
@@ -27,5 +36,7 @@ Include a concise summary when delivering a polish pass:
   - `icon-button-missing-label`: X -> Y
 - **Key User-Visible Changes**:
   1. <What felt broken/abrupt before -> how it feels/works now>
-- **Verified Matrix**: Desktop / Narrow / Light & Dark / Keyboard / Reduced Motion / Interruptibility (mark any untested item explicitly)
+- **Verified Environments**: Desktop / Narrow / Light & Dark / Keyboard / Reduced Motion / Interruptibility *(mark untested items explicitly)*
+- **Per-Flow 4-State Coverage**:
+  - `<flow-name>`: Idle (`Pass`) / Commit (`Pass`) / Validation (`Pass | N/A | Untested`) / Recovery (`Pass`)
 ```
