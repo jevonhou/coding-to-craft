@@ -52,6 +52,33 @@ export function readBaseline(filename, { allowMissing = false } = {}) {
   return baseline;
 }
 
+// Apply size exemptions only here. The v1 ratchet still consumes every source
+// hotspot and every cycle edge, independent of styles, changed paths or display caps.
+export function evaluateThresholds(scan, changes) {
+  const violations = [];
+  const exemptedFiles = [];
+  function checkSize(rule, files, limit) {
+    for (const { file, lines } of files) {
+      if (changes && !changes.files.has(file)) continue;
+      const reason = scan.sizeExemptions.get(file);
+      if (reason) {
+        exemptedFiles.push({ file, reason });
+        continue;
+      }
+      const previous = changes?.previousFile(file);
+      const previousLines = previous?.rule === rule && !previous.exemption ? previous.lines : null;
+      if (previousLines != null && lines <= previousLines) continue;
+      const item = { rule, file, lines, limit };
+      if (changes) item.previousLines = previousLines;
+      violations.push(item);
+    }
+  }
+  checkSize('large-file', scan.largeFiles, scan.largeFileLines);
+  checkSize('large-style-file', scan.largeStyleFiles, scan.maxStyleLines);
+  for (const [from, to] of cycleEdges(scan, changes)) violations.push({ rule: 'cycle-edge', from, to });
+  return { status: violations.length ? 'failed' : 'pass', violations, exemptedCount: exemptedFiles.length, exemptedFiles };
+}
+
 export function createBaseline(scan, gates, largeFileLines) {
   const entries = [];
   const add = (rule, key, value = 1) => entries.push({ rule, key, value });

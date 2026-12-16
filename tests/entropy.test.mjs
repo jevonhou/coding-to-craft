@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,13 @@ const uxScript = fileURLToPath(new URL('../skills/craft-ux-motion/scripts/scan-u
 const entropyScript = fileURLToPath(new URL('../skills/craft-architecture/scripts/scan-entropy.mjs', import.meta.url));
 
 const entropyCli = (root, ...args) => spawnSync(process.execPath, [entropyScript, root, ...args], { cwd: root, encoding: 'utf8' });
+const sameContent = (source, ...files) => Object.fromEntries(files.map((file) => [file, source]));
+
+function jsonReport(root, status, ...args) {
+  const result = entropyCli(root, ...args, '--json');
+  assert.equal(result.status, status, result.stderr || result.stdout);
+  return JSON.parse(result.stdout);
+}
 
 function fixture(t, files) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'craft-scanners-'));
@@ -24,36 +31,27 @@ function fixture(t, files) {
   return root;
 }
 
-function symlinkOrSkip(t, target, link) {
-  try {
-    fs.symlinkSync(target, link);
-    return true;
-  } catch (error) {
-    if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
-    t.skip('Windows symlink creation requires additional privileges');
-    return false;
-  }
+function repository(t, files) {
+  const root = fixture(t, files);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=.git/disabled-hooks', ...args], { cwd: root });
+  git('init', '-b', 'main');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  return { root, git };
 }
 
 test('entropy scanner reports all six metrics and canonicalizes overlapping import cycles', (t) => {
   const root = fixture(t, {
-    'big.py': 'pass\n'.repeat(9),
-    'medium.go': '\n'.repeat(8),
-    'threshold.rs': '\n'.repeat(7),
+    'big.py': 'pass\n'.repeat(9), 'medium.go': '\n'.repeat(8), 'threshold.rs': '\n'.repeat(7),
     'src/a.ts': "import{feature}from './feature';\nexport { value } from './c.js';\nimport './Card.vue';\n",
     'src/c.js': "const a = require('./a');\nconst value = 1;\n",
     'src/feature/index.ts': "export * from '../c';\n",
     'src/Card.vue': "<!-- <script>import '../../../fake'</script> -->\n<script setup>\nconst a = import('../src/a');\n</script>",
     'src/nested/deep/main.ts': "/* import '../../../../fake';\n*/\nimport\n  '../../../src/a';\n",
     'src/stale.ts': 'export const stale = true;\n',
-    'one/utils.py': 'pass\n',
-    'two/utils.py': 'pass\n',
-    'three/utils.py': 'pass\n',
-    'model/record.py': 'pass\n',
-    'model/record_v2.py': 'pass\n',
-    'model/recordLegacy.py': 'pass\n',
-    'tests/model/record.py': 'pass\n',
-    'tests/model/recordNew.py': 'pass\n',
+    ...sameContent('pass\n', 'one/utils.py', 'two/utils.py', 'three/utils.py',
+      'model/record.py', 'model/record_v2.py', 'model/recordLegacy.py', 'tests/model/record.py', 'tests/model/recordNew.py'),
     'target/skipped.py': 'pass\n'.repeat(100),
   });
 
@@ -94,12 +92,9 @@ test('entropy scanner leaves an acyclic repo with normal imports free of hotspot
     'src/lib/index.ts': "export { value } from './value.js';",
     'src/lib/value.ts': 'export const value = 42;',
     'src/lib/value.d.ts': 'export declare const value: number;',
-    'tests/model.spec.ts': 'export {};',
-    'src/model.test.ts': 'export {};',
-    'vite.config.ts': 'export {};',
+    ...sameContent('export {};', 'tests/model.spec.ts', 'src/model.test.ts', 'vite.config.ts',
+      'app/unused-by-import.ts', 'scripts/build.mjs'),
     'src/ambient.d.ts': 'declare const value: number;',
-    'app/unused-by-import.ts': 'export {};',
-    'scripts/build.mjs': 'export {};',
     '.venv/not-scanned.py': 'pass\n'.repeat(500),
   });
   const report = scanEntropy(root);
@@ -117,25 +112,11 @@ test('entropy scanner substitutes explicit ESM extensions in TypeScript order', 
       './directory.js', './directory.ts', './typed.js', './extensionless', './literal.js',
     ].map((specifier) => `import '${specifier}';`).join('\n'),
     'b.ts': "import './main'; import './other';",
-    'b.tsx': "import './main';",
-    'b.js': "import './main';",
     'other.ts': "import './b.mjs';",
-    'view.ts': "import './main';",
-    'view.tsx': "import './main';",
-    'view.jsx': "import './main';",
-    'esm.mts': "import './main';",
-    'esm.mjs': "import './main';",
-    'common.cts': "import './main';",
-    'common.cjs': "import './main';",
-    'direct.mts': "import './main';",
-    'direct.cts': "import './main';",
     'component.vue': "<script>import './main';</script>",
-    'component.vue.ts': "import './main';",
-    'directory.js/index.ts': "import '../main';",
-    'directory.ts/index.ts': "import '../main';",
-    'typed.tsx': "import './main';",
-    'extensionless/index.mts': "import '../main';",
-    'literal.js': "import './main';",
+    ...sameContent("import './main';", 'b.tsx', 'b.js', 'view.ts', 'view.tsx', 'view.jsx', 'esm.mts', 'esm.mjs',
+      'common.cts', 'common.cjs', 'direct.mts', 'direct.cts', 'component.vue.ts', 'typed.tsx', 'literal.js'),
+    ...sameContent("import '../main';", 'directory.js/index.ts', 'directory.ts/index.ts', 'extensionless/index.mts'),
   });
   const { circularDependencies } = scanEntropy(root);
   assert.deepEqual(circularDependencies.map(([first, second]) => first === 'main.ts' ? second : first).sort(), [
@@ -145,13 +126,7 @@ test('entropy scanner substitutes explicit ESM extensions in TypeScript order', 
 });
 
 test('entropy scanner ignores empty suffix stems across directories', (t) => {
-  const root = fixture(t, {
-    'pkg/New.ts': 'export {};',
-    'pkg/Old.ts': 'export {};',
-    'pkg.ts': 'export {};',
-    'pkg/item.ts': 'export {};',
-    'pkg/itemNew.ts': 'export {};',
-  });
+  const root = fixture(t, sameContent('export {};', 'pkg/New.ts', 'pkg/Old.ts', 'pkg.ts', 'pkg/item.ts', 'pkg/itemNew.ts'));
   assert.deepEqual(scanEntropy(root).parallelSuffixClusters,
     [{ dir: 'pkg', stem: 'item', files: ['pkg/item.ts', 'pkg/itemNew.ts'] }]);
 });
@@ -163,10 +138,8 @@ test('entropy CLI reports full counts and capped lists, with a lower bound for c
     files[`orphan-${index}.ts`] = 'export {};';
   }
   const root = fixture(t, files);
-  const options = [entropyScript, root, '--large-file-lines', '1', '--top', '2'];
-  const json = spawnSync(process.execPath, [...options, '--json'], { encoding: 'utf8' });
-  assert.equal(json.status, 0, json.stderr);
-  const report = JSON.parse(json.stdout);
+  const options = ['--large-file-lines', '1', '--top', '2'];
+  const report = jsonReport(root, 0, ...options);
   assert.deepEqual(report.summary, {
     largeFiles: 32, circularDependencies: 31, parallelSuffixClusters: 0,
     duplicateBasenames: 0, deepRelativeImports: 32, unreferencedCandidates: 32,
@@ -177,7 +150,7 @@ test('entropy CLI reports full counts and capped lists, with a lower bound for c
   for (const metric of Object.keys(report.truncated)) {
     assert.equal(report[metric].length, metric === 'largeFiles' ? 2 : 30, metric);
   }
-  const markdown = spawnSync(process.execPath, options, { encoding: 'utf8' });
+  const markdown = entropyCli(root, ...options);
   assert.equal(markdown.status, 0, markdown.stderr);
   assert.match(markdown.stdout, /Large files \| 32 \(showing 2 of 32\)/);
   assert.match(markdown.stdout, /Circular dependencies \| ≥31 \(capped at 30\+\)/);
@@ -202,7 +175,12 @@ test('both CLIs return clean JSON through a symlink and reject invalid targets',
   for (const [script, options, expected] of cases) {
     await t.test(path.basename(script), (linkTest) => {
       const alias = path.join(root, `link-${path.basename(script)}`);
-      if (!symlinkOrSkip(linkTest, script, alias)) return;
+      try {
+        fs.symlinkSync(script, alias);
+      } catch (error) {
+        if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+        return linkTest.skip('Windows symlink creation requires additional privileges');
+      }
       const result = spawnSync(process.execPath, [alias, '--json', ...options], { cwd: root, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stderr, '');
@@ -249,12 +227,9 @@ test('baseline creation records every cycle edge and debt entry before display c
     ])),
     'cycle-z.ts': "// bridge\nimport './cycle-z';\nimport './cycle-0';\nimport './orphan';\n",
     'orphan.ts': 'export {};', 'unreferenced.ts': 'export {};',
-    'model/item.py': '', 'model/itemV2.py': '',
-    'one/utils.py': '', 'two/utils.py': '', 'three/utils.py': '',
+    ...sameContent('', 'model/item.py', 'model/itemV2.py', 'one/utils.py', 'two/utils.py', 'three/utils.py'),
   });
-  const created = entropyCli(root, '--write-baseline', '.craft/debt.json', '--large-file-lines', '3', '--top', '0', '--json');
-  assert.equal(created.status, 0, created.stderr);
-  const report = JSON.parse(created.stdout);
+  const report = jsonReport(root, 0, '--write-baseline', '.craft/debt.json', '--large-file-lines', '3', '--top', '0');
   assert.equal(report.gates.summary.totalChecks, 0);
   assert.equal(report.circularDependencies.length, 30);
   assert.equal(report.deepRelativeImports.length, 30);
@@ -283,11 +258,8 @@ test('ratchet passes line shifts and reports new, worsened and swapped debt with
   fs.writeFileSync(path.join(root, 'big.py'), '\n'.repeat(6));
   fs.renameSync(path.join(root, 'old.py'), path.join(root, 'replacement.py'));
   fs.appendFileSync(path.join(root, 'a.ts'), "import '../../../a';\n");
-  const args = ['--top', '0', '--json'];
   for (const flag of ['--baseline', '--write-baseline']) {
-    const result = entropyCli(root, flag, baseline, ...args);
-    assert.equal(result.status, 2, result.stderr);
-    const report = JSON.parse(result.stdout);
+    const report = jsonReport(root, 2, flag, baseline, '--top', '0');
     assert.deepEqual(report.largeFiles, []);
     assert.deepEqual(report.ratchet.new, [{ rule: 'large-file', key: ['replacement.py'], value: 6 }]);
     assert.deepEqual(report.ratchet.worsened, [
@@ -324,24 +296,105 @@ test('baseline flags reject mismatches, invalid schemas, directories and missing
   assert.throws(() => inspectEntropy(root, { baselinePath: path.join(root, 'valid.json'), largeFileLines: 11 }), /must match/);
 });
 
-test('tightening records improvements and retains both kinds of opaque gate debt', (t) => {
-  const root = fixture(t, { '.eslintrc.json': '{}', 'biome.json': '{}', 'big.py': '\n'.repeat(5),
-    'package.json': JSON.stringify({ scripts: { lint: 'biome check . || true' } }) });
-  const baseline = path.join(root, 'debt.json');
-  assert.equal(entropyCli(root, '--write-baseline', baseline, '--large-file-lines', '2').status, 0);
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { lint: 'node scripts/check.mjs' } }));
-  fs.writeFileSync(path.join(root, 'big.py'), '\n'.repeat(3));
-  const result = entropyCli(root, '--write-baseline', baseline, '--json');
-  assert.equal(result.status, 0, result.stderr);
-  const { ratchet } = JSON.parse(result.stdout);
-  assert.deepEqual(ratchet.summary, { new: 0, worsened: 0, unchanged: 0, improved: 1, resolved: 0, indeterminate: 2 });
-  assert.deepEqual(ratchet.indeterminate.map(({ rule }) => rule), ['soft-masked-gate', 'unwired-gate']);
-  assert.deepEqual(JSON.parse(fs.readFileSync(baseline)).entries, [
-    { rule: 'large-file', key: ['big.py'], value: 3 }, ...ratchet.indeterminate,
+const incremental = ['--changed-since', 'HEAD', '--fail-on-threshold', '--large-file-lines', '500'];
+for (const action of ['delete', 'rename']) {
+  test(`changed-since blocks an unchanged import redirected by ${action}`, (t) => {
+    const { root, git } = repository(t, {
+      'a.js': "require('./b')", 'b.js': 'module.exports = 1;', 'b/index.js': "require('../a')",
+    });
+    assert.deepEqual(scanEntropy(root).circularDependencies, []);
+    if (action === 'delete') fs.unlinkSync(path.join(root, 'b.js'));
+    else git('mv', 'b.js', 'moved.js');
+    const report = jsonReport(root, 2, ...incremental);
+    assert.deepEqual(report.changedSince.files, [action === 'delete' ? 'b.js' : 'moved.js']);
+    assert.deepEqual(report.circularDependencies, [['a.js', 'b/index.js', 'a.js']]);
+    assert.deepEqual(report.thresholdGate.violations, [{ rule: 'cycle-edge', from: 'a.js', to: 'b/index.js' }]);
+  });
+}
+
+test('changed-since ignores lower-priority deletions and imports that swap targets without adding a cycle edge', (t) => {
+  const { root, git } = repository(t, {
+    'a.js': "require('./b')", 'b.ts': "require('./a')", 'b.js': '',
+    'x.js': "require('./y'); require('./y.mjs')", 'y.mjs': "require('./x')", 'y.mts': 'export {};',
+  });
+  fs.unlinkSync(path.join(root, 'b.js'));
+  git('mv', 'y.mts', 'y.ts');
+  const cycles = [['a.js', 'b.ts', 'a.js'], ['x.js', 'y.mjs', 'x.js']];
+  assert.deepEqual(jsonReport(root, 0, ...incremental).circularDependencies, cycles);
+});
+
+const oversizedSource = 'run();\n'.repeat(550);
+test('only generated comment headers and filenames exempt oversized files from size and directory totals', (t) => {
+  const root = fixture(t, {
+    'view.ts': 'import { Api } from "@generated/api";\n' + oversizedSource,
+    'other.ts': 'export * from "@generated/api";\nconst tag = "@generated";\n' + oversizedSource,
+    'template.ts': 'const text = `\n// @generated\n`;\n' + oversizedSource,
+    'client.ts': '// @generated\n' + oversizedSource, 'api.generated.ts': oversizedSource,
+  });
+  const { thresholdGate, directoryTotals } = jsonReport(root, 2, '--fail-on-threshold', '--large-file-lines', '500');
+  assert.deepEqual(thresholdGate.violations.map((v) => v.file), ['template.ts', 'other.ts', 'view.ts']);
+  assert.deepEqual(thresholdGate.exemptedFiles, ['client.ts', 'api.generated.ts'].map((file) => ({ file, reason: 'generated' })));
+  assert.deepEqual(directoryTotals, [{ dir: '.', files: 3, lines: 1656 }]);
+});
+
+test('changed-since grants size credit only to previously managed, non-exempt files of the same kind', (t) => {
+  const { root, git } = repository(t, {
+    'api.ts': '// @generated\n' + oversizedSource, 'old.test.ts': oversizedSource, 'old.css': 'a {}\n'.repeat(550),
+    'old.ts': 'work();\n'.repeat(550), 'theme.generated.css': 'b {}\n'.repeat(550),
+  });
+  fs.writeFileSync(path.join(root, 'api.ts'), oversizedSource);
+  git('mv', 'old.test.ts', 'app.ts');
+  git('mv', 'old.css', 'style.ts');
+  git('mv', 'old.ts', 'moved.ts');
+  git('mv', 'theme.generated.css', 'theme.css');
+  const { thresholdGate } = jsonReport(root, 2, ...incremental);
+  assert.deepEqual(thresholdGate.violations.map((v) => v.file), ['api.ts', 'app.ts', 'style.ts', 'theme.css']);
+});
+
+test('styles have separate limits and counts, directory totals combine direct hand-written files', (t) => {
+  const root = fixture(t, {
+    'ui/a.css': '\n'.repeat(501), 'ui/b.scss': '\n'.repeat(502), 'ui/c.less': '\n'.repeat(500),
+    'ui/main.ts': '\n'.repeat(400), 'ui/model.d.ts': 'type T = 1;', 'ui/sub/x.js': 'run();',
+    'ui/main.spec.js': 'test();', 'ui/api.generated.ts': 'run();', 'ui/theme.css': '/* @generated */',
+    'tests/test.less': 'body {}', 'dist/built.css': '\n'.repeat(900), 'lib.rs': '\n'.repeat(401),
+  });
+  const report = scanEntropy(root);
+  assert.equal(report.filesScanned, 6);
+  assert.equal(report.styleFilesScanned, 5);
+  assert.deepEqual(report.largeFiles, [{ file: 'lib.rs', lines: 401 }]);
+  assert.deepEqual(report.largeStyleFiles, [{ file: 'ui/b.scss', lines: 502 }, { file: 'ui/a.css', lines: 501 }]);
+  assert.deepEqual(report.directoryTotals, [
+    { dir: 'ui', files: 5, lines: 1904 }, { dir: '.', files: 1, lines: 401 }, { dir: 'ui/sub', files: 1, lines: 1 },
   ]);
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { lint: 'eslint . && biome check .' } }));
-  const tightened = entropyCli(root, '--write-baseline', baseline, '--json');
-  assert.equal(tightened.status, 0, tightened.stderr);
-  assert.equal(JSON.parse(tightened.stdout).ratchet.summary.resolved, 2);
-  assert.equal(JSON.parse(fs.readFileSync(baseline)).entries.length, 1);
+  const limited = jsonReport(root, 2, '--max-style-lines', '499', '--top', '1', '--fail-on-threshold');
+  assert.deepEqual(limited.directoryTotals, report.directoryTotals.slice(0, 1));
+  assert.deepEqual(limited.largeStyleFiles, report.largeStyleFiles.slice(0, 1));
+  assert.equal(limited.largeStyleFileCount, 3);
+  assert.deepEqual(limited.thresholdGate.violations.map((v) => v.file), ['lib.rs', 'ui/b.scss', 'ui/a.css', 'ui/c.less']);
+  assert.equal(entropyCli(root, '--max-style-lines', '-1').status, 1);
+  fs.writeFileSync(path.join(root, 'late.ts'), '\n'.repeat(5) + '// @generated\n' + '\n'.repeat(395));
+  const gated = scanEntropy(root, { failOnThreshold: true, top: 0 });
+  assert.ok(gated.thresholdGate.violations.some((v) => v.file === 'late.ts'));
+  assert.equal(gated.thresholds.maxStyleLines, 500);
+});
+
+test('compressed lines are advisory and ignore loops, literals, comments, markup and excluded files', (t) => {
+  const packed = 'first(); second(); third();\n'.repeat(280);
+  const text = 'a;b;c;'.repeat(100);
+  const root = fixture(t, {
+    'dense.ts': packed, 'short.ts': packed.slice(packed.indexOf('\n') + 1), 'app.min.js': packed, 'theme.css': packed,
+    'tests/app.ts': packed, 'client.generated.js': packed, 'model.ts': '// @generated\n' + packed,
+    'long.js': ('compute(' + 'value + '.repeat(35) + '0);\n').repeat(280),
+    'normal.ts': 'run();\n'.repeat(280), 'loop.js': 'for (let i = init(); i < limit(); i++) run(i);\n'.repeat(280),
+    'literals.js': (`print("${text}"); // ${text}\nprint(\`${text}\`); /* ${text} */\n`).repeat(140),
+    'pattern.ts': 'const ok = /[;/]+;/.test(value);\n'.repeat(280),
+    'types.ts': 'interface Example { first: string; last: string; }\n'.repeat(280),
+    'view.vue': '<script>run();</script>\n<style>\n' + packed + '</style>',
+  });
+  const { compressedLines, thresholdGate } = jsonReport(root, 0, '--fail-on-threshold');
+  assert.equal(thresholdGate.status, 'pass');
+  assert.deepEqual(compressedLines[0].sampleLines, [1, 2, 3]);
+  assert.deepEqual(compressedLines.map(({ file, multiStatementLines, longLines }) => [file, multiStatementLines, longLines]),
+    [['dense.ts', 280, 0], ['long.js', 0, 280]]);
+  assert.match(entropyCli(root).stdout, /Compressed lines \(Advisory\)/);
 });

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { compressionSignal, countLines, hasGeneratedHeader, relativeImports, scriptSource } from './source-signals.mjs';
 
 const jsExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
 const graphExtensions = [...jsExtensions, '.vue', '.svelte'];
@@ -10,6 +11,7 @@ const extensionSubstitutions = {
   '.cjs': ['.cts'],
 };
 const extensions = new Set([...graphExtensions, '.py', '.go', '.rs', '.swift']);
+const styleExtensions = new Set(['.css', '.scss', '.less']);
 const skippedDirs = new Set([
   'node_modules', '.git', 'dist', 'build', '.next', 'out', 'coverage', '.nuxt',
   '.svelte-kit', '.turbo', 'vendor', '.cache', 'target', '__pycache__', '.venv', 'venv', 'Pods',
@@ -28,43 +30,7 @@ export function* walkFiles(dir) {
   }
 }
 
-function* relativeImports(source, component) {
-  const mask = (value) => value.replace(/[^\r\n]/g, ' ');
-  const code = component
-    ? source.replace(/<!--[\s\S]*?(?:-->|$)|(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)|[^<]+|</gi,
-      (match, open, body, close) => open ? mask(open) + body + mask(close) : mask(match))
-    : source;
-
-  const quoted = /"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'/.source;
-  const templates = /`(?:\\[\s\S]|[^`\\])*`/.source;
-  const strings = `${quoted}|${templates}`;
-  const comments = /\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*/.source;
-  const stripped = code.replace(new RegExp(`${comments}|${strings}`, 'g'),
-    (token) => token.startsWith('/') ? mask(token) : token);
-  const bindings = String.raw`(?:\{[^{}]*\}|\*\s+as\s+[\w$]+)`;
-  const importClause = String.raw`import\b\s*(?:(?:type\s+)?(?:[\w$]+\s*,\s*${bindings}|${bindings}|[\w$]+)\s*\bfrom\s*)?`;
-  const exportClause = String.raw`export\s*(?:type\s+)?(?:\{[^{}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*from\s*`;
-  const statement = String.raw`(?:${importClause}|${exportClause})(?<statement>${quoted})`;
-  const call = String.raw`(?:import|require)\s*\(\s*(?<call>${quoted})(?=\s*[,\)])`;
-  const imports = new RegExp(String.raw`(?<![\w$.])(?:${statement}|${call})|${strings}`, 'g');
-
-  let line = 1;
-  const breaks = source.matchAll(/\n/g);
-  let nextBreak = breaks.next().value;
-  for (const match of stripped.matchAll(imports)) {
-    const literal = match.groups.statement ?? match.groups.call;
-    if (!literal) continue;
-    const specifier = literal.slice(1, -1);
-    if (!/^\.{1,2}(?:\/|$)/.test(specifier)) continue;
-    while (nextBreak && nextBreak.index < match.index) {
-      line += 1;
-      nextBreak = breaks.next().value;
-    }
-    yield { line, specifier };
-  }
-}
-
-function resolveImport(graph, file, specifier) {
+function resolveImport(file, specifier, exists) {
   const base = path.posix.join(path.posix.dirname(file), specifier);
   const extension = path.posix.extname(base);
   const type = extension.toLowerCase();
@@ -73,14 +39,14 @@ function resolveImport(graph, file, specifier) {
     const stem = base.slice(0, -extension.length);
     for (const suffix of extensionSubstitutions[type] ?? []) {
       const candidate = stem + suffix;
-      if (graph.has(candidate)) return candidate;
+      if (exists(candidate)) return candidate;
     }
-    return graph.has(base) ? base : undefined;
+    return exists(base) ? base : undefined;
   }
   for (const stem of [base.replace(/\/$/, ''), path.posix.join(base, 'index')]) {
     for (const extension of graphExtensions) {
       const candidate = stem + extension;
-      if (graph.has(candidate)) return candidate;
+      if (exists(candidate)) return candidate;
     }
   }
   return undefined;
@@ -126,6 +92,19 @@ function isTest(file) {
     || /(?:^|[._-])(?:test|spec)(?:[._-]|$)/.test(stem);
 }
 
+export function sizeRule(file) {
+  const type = path.posix.extname(file).toLowerCase();
+  if (file.split('/').slice(0, -1).some((dir) => skippedDirs.has(dir))) return null;
+  if (styleExtensions.has(type)) return 'large-style-file';
+  return extensions.has(type) ? 'large-file' : null;
+}
+
+export function sizeExemption(file, source) {
+  if (isTest(file)) return 'test';
+  if (/\.generated\./i.test(path.posix.basename(file)) || hasGeneratedHeader(source)) return 'generated';
+  return /\.d\.ts$/i.test(file) ? 'declaration' : null;
+}
+
 function isUnreferencedCandidate(file) {
   return jsExtensions.includes(path.posix.extname(file).toLowerCase()) && !isTest(file)
     && !/^(?:index|main|app|server|cli|page|layout|route|loading|error|middleware)\./.test(path.posix.basename(file))
@@ -133,31 +112,60 @@ function isUnreferencedCandidate(file) {
     && !/(?:^|\/)(?:bin|scripts|pages|app)\//.test(file);
 }
 
-export function scanStructure(targetDir, largeFileLines) {
+export function scanStructure(targetDir, largeFileLines = 400, maxStyleLines = 500) {
   const target = path.resolve(targetDir);
   if (!fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`Not a directory: ${target}`);
   }
 
   const graph = new Map();
-  const large = [];
+  const largeFiles = [];
+  const largeStyleFiles = [];
+  const sizeExemptions = new Map();
+  const directories = new Map();
+  const compressedLines = [];
   const clusters = new Map();
   const utilityFiles = new Map();
   const deepRelativeImports = [];
   let filesScanned = 0;
+  let styleFilesScanned = 0;
   for (const filename of walkFiles(target)) {
-    if (!extensions.has(path.extname(filename).toLowerCase())) continue;
     const file = path.relative(target, filename).split(path.sep).join('/');
+    const rule = sizeRule(file);
+    if (!rule) continue;
+    const style = rule === 'large-style-file';
+    const dir = path.posix.dirname(file);
+    const name = path.posix.basename(file);
     const source = fs.readFileSync(filename, 'utf8');
-    const lines = source ? source.split('\n').length - Number(source.endsWith('\n')) : 0;
-    if (lines > largeFileLines) large.push({ file, lines });
-    filesScanned += 1;
+    const lines = countLines(source);
+    const exemption = sizeExemption(file, source);
+    const handwritten = exemption !== 'test' && exemption !== 'generated';
+    if (lines > (style ? maxStyleLines : largeFileLines)) {
+      (style ? largeStyleFiles : largeFiles).push({ file, lines });
+      if (exemption) sizeExemptions.set(file, exemption);
+    }
+    if (handwritten) {
+      if (!directories.has(dir)) directories.set(dir, { dir, files: 0, lines: 0 });
+      const total = directories.get(dir);
+      total.files += 1;
+      total.lines += lines;
+    }
+    if (style) {
+      styleFilesScanned += 1;
+      continue;
+    }
 
+    filesScanned += 1;
     const extension = path.posix.extname(file);
     const type = extension.toLowerCase();
+    const code = scriptSource(source, type);
+    if (handwritten && !/\.min\./i.test(name) && lines >= Math.floor(largeFileLines * 0.7)) {
+      const signal = compressionSignal(code, type);
+      if (signal) compressedLines.push({ file, lines, level: 'advisory', ...signal });
+    }
     if (graphExtensions.includes(type)) {
       const imports = [];
-      for (const { line, specifier } of relativeImports(source, type === '.vue' || type === '.svelte')) {
+      for (const { line, specifier } of relativeImports(code)) {
         imports.push(specifier);
         if (/^(?:\.\.\/){3}/.test(specifier)) {
           deepRelativeImports.push({ file, line, specifier });
@@ -165,9 +173,8 @@ export function scanStructure(targetDir, largeFileLines) {
       }
       graph.set(file, { imports, outgoing: new Set(), incoming: new Set() });
     }
-    if (isTest(file)) continue;
+    if (exemption === 'test') continue;
 
-    const dir = path.posix.dirname(file);
     const basename = path.posix.basename(file, extension);
     const stem = basename.replace(suffixes, '');
     if (stem.length > 0) {
@@ -183,15 +190,19 @@ export function scanStructure(targetDir, largeFileLines) {
     }
   }
 
+  const exists = (file) => graph.has(file);
   for (const [file, node] of graph) {
     for (const specifier of node.imports) {
-      const dependency = resolveImport(graph, file, specifier);
+      const dependency = resolveImport(file, specifier, exists);
       if (!dependency) continue;
       node.outgoing.add(dependency);
       graph.get(dependency).incoming.add(file);
     }
   }
-  const largeFiles = large.sort((a, b) => b.lines - a.lines || a.file.localeCompare(b.file));
+  const bySize = (a, b) => b.lines - a.lines || a.file.localeCompare(b.file);
+  largeFiles.sort(bySize);
+  largeStyleFiles.sort(bySize);
+  const directoryTotals = [...directories.values()].sort((a, b) => b.lines - a.lines || a.dir.localeCompare(b.dir));
   const parallelSuffixClusters = [...clusters.values()]
     .filter(({ files, hasSuffix }) => hasSuffix && files.length >= 2)
     .map(({ dir, stem, files }) => ({ dir, stem, files }));
@@ -204,11 +215,12 @@ export function scanStructure(targetDir, largeFileLines) {
     .filter(([file, { incoming }]) => !incoming.size && isUnreferencedCandidate(file))
     .map(([file]) => file);
   return { target, filesScanned, graph, components: stronglyConnectedComponents(graph),
+    largeFileLines, maxStyleLines, styleFilesScanned, largeStyleFiles, sizeExemptions, directoryTotals, compressedLines,
     largeFiles, parallelSuffixClusters, duplicateBasenames,
     deepRelativeImports, unreferencedCandidates };
 }
 
-export function summarizeStructure(scan, largeFileLines, top) {
+export function summarizeStructure(scan, largeFileLines = scan.largeFileLines, top = 15) {
   const { target, filesScanned, graph, components, largeFiles, parallelSuffixClusters, duplicateBasenames,
     deepRelativeImports, unreferencedCandidates } = scan;
   const cycles = findCycles(graph, components);
@@ -223,7 +235,10 @@ export function summarizeStructure(scan, largeFileLines, top) {
     deepRelativeImports: deepRelativeImports.length > limit,
     unreferencedCandidates: unreferencedCandidates.length > limit,
   };
-  return { target, filesScanned, thresholds: { largeFileLines, top }, summary, truncated,
+  return { target, filesScanned, thresholds: { largeFileLines, maxStyleLines: scan.maxStyleLines, top }, summary, truncated,
+    styleFilesScanned: scan.styleFilesScanned, largeStyleFileCount: scan.largeStyleFiles.length,
+    largeStyleFiles: scan.largeStyleFiles.slice(0, top), directoryTotals: scan.directoryTotals.slice(0, top),
+    compressedLines: scan.compressedLines,
     largeFiles: largeFiles.slice(0, top), circularDependencies: cycles.slice(0, limit), parallelSuffixClusters,
     duplicateBasenames, deepRelativeImports: deepRelativeImports.slice(0, limit),
     unreferencedCandidates: unreferencedCandidates.slice(0, limit) };
@@ -274,11 +289,21 @@ function stronglyConnectedComponents(graph) {
   return component;
 }
 
-export function* cycleEdges({ graph, components }) {
-  // A singleton component can only contribute a self-loop.
-  for (const [file, { outgoing }] of graph) {
+export function* cycleEdges({ graph, components }, changes) {
+  const removed = changes?.deletedOrMovedOldPaths;
+  const existed = (file) => removed.has(file) || (graph.has(file) && !changes.isAddedPath(file));
+  for (const [file, { outgoing, imports }] of graph) {
+    let priorTargets;
     for (const dependency of outgoing) {
-      if (components.get(file) === components.get(dependency)) yield [file, dependency];
+      if (components.get(file) !== components.get(dependency)) continue;
+      if (changes && !changes.files.has(file) && !changes.files.has(dependency)) {
+        if (!removed?.size) continue;
+        // Replay the unchanged imports against the old paths, excluding new names.
+        // A different specifier may already have linked the same endpoints.
+        priorTargets ??= new Set(imports.map((specifier) => resolveImport(file, specifier, existed)));
+        if (priorTargets.has(dependency)) continue;
+      }
+      yield [file, dependency];
     }
   }
 }

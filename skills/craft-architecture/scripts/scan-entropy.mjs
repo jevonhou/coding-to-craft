@@ -2,36 +2,44 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanStructure, summarizeStructure } from './entropy-core.mjs';
+import { changedSince } from './git-changed.mjs';
 import { scanGates } from './scan-gates.mjs';
-import { compareBaseline, createBaseline, readBaseline, writeBaseline } from './entropy-ratchet.mjs';
+import { compareBaseline, createBaseline, evaluateThresholds, readBaseline, writeBaseline } from './entropy-ratchet.mjs';
 
-export function scanEntropy(targetDir = '.', { largeFileLines = 400, top = 15 } = {}) {
-  return summarizeStructure(scanStructure(targetDir, largeFileLines), largeFileLines, top);
+export function scanEntropy(targetDir = '.', options = {}) {
+  return inspect(targetDir, options, null, null).report;
 }
 
-export function inspectEntropy(targetDir = '.', { largeFileLines, top = 15, gates = false, baselinePath = null } = {}) {
+export function inspectEntropy(targetDir = '.', { baselinePath = null, ...options } = {}) {
   const baseline = baselinePath === null ? null : readBaseline(baselinePath);
-  return inspect(targetDir, { largeFileLines, top, gates }, baselinePath, baseline).report;
+  return inspect(targetDir, options, baselinePath, baseline).report;
 }
 
-function inspect(targetDir = '.', { largeFileLines, top = 15, gates = false }, baselinePath, baseline) {
+function inspect(targetDir = '.', options, baselinePath, baseline) {
+  const { largeFileLines, maxStyleLines, top, gates, failOnThreshold, changedSince: ref } = options;
   if (baseline && largeFileLines !== undefined && largeFileLines !== baseline.largeFileLines) {
     throw new Error(`large-file-lines must match the baseline (${baseline.largeFileLines})`);
   }
-  const threshold = largeFileLines ?? baseline?.largeFileLines ?? 400;
-  const structure = scanStructure(targetDir, threshold);
-  const report = summarizeStructure(structure, threshold, top);
+  const changes = ref == null ? null : changedSince(targetDir, ref);
+  const structure = scanStructure(targetDir, largeFileLines ?? baseline?.largeFileLines, maxStyleLines);
+  const report = summarizeStructure(structure, structure.largeFileLines, top);
+  if (changes) report.changedSince = { ref, commit: changes.commit, files: [...changes.files].sort() };
+  if (changes || failOnThreshold) report.thresholdGate = evaluateThresholds(structure, changes);
   if (gates || baselinePath !== null) report.gates = scanGates(structure.target);
-  const current = baselinePath === null ? null : createBaseline(structure, report.gates, threshold);
+  const current = baselinePath === null ? null : createBaseline(structure, report.gates, structure.largeFileLines);
   if (baseline) report.ratchet = compareBaseline(path.resolve(baselinePath), baseline, current, report.gates);
   return { report, current };
 }
 
-function markdown(report) {
-  const lines = ['# Architecture entropy scan', '', `Target: ${report.target}`, `Files scanned: ${report.filesScanned}`, '',
+function markdown(report, failOnThreshold) {
+  const lines = ['# Architecture entropy scan', '', `Target: ${report.target}`, `Files scanned: ${report.filesScanned}`,
+    `Style files scanned: ${report.styleFilesScanned}`,
+    `Line limits: source ${report.thresholds.largeFileLines}, style ${report.thresholds.maxStyleLines}`, '',
     '| Metric | Count |', '| --- | ---: |'];
+  const size = ({ file, lines }) => `\`${file}\` (${lines} lines)`;
   const sections = [
-    ['Large files', 'largeFiles', ({ file, lines }) => `\`${file}\` (${lines} lines)`],
+    ['Large files', 'largeFiles', size],
+    ['Large style files', 'largeStyleFiles', size],
     ['Circular dependencies', 'circularDependencies', (cycle) => cycle.map((file) => `\`${file}\``).join(' → ')],
     ['Parallel suffix clusters', 'parallelSuffixClusters', ({ dir, stem, files }) => `\`${dir}/${stem}\` (${files.join(', ')})`],
     ['Duplicate basenames', 'duplicateBasenames', ({ basename, count, files }) => `\`${basename}\` in ${count} directories (${files.join(', ')})`],
@@ -39,9 +47,9 @@ function markdown(report) {
     ['Unreferenced candidates (verify against dynamic imports)', 'unreferencedCandidates', (file) => `\`${file}\``],
   ];
   for (const [label, metric] of sections) {
-    const total = report.summary[metric];
+    const total = metric === 'largeStyleFiles' ? report.largeStyleFileCount : report.summary[metric];
     let count = String(total);
-    if (report.truncated[metric]) {
+    if (total > report[metric].length) {
       const shown = report[metric].length;
       count = metric === 'circularDependencies' ? `≥${total} (capped at ${shown}+)` : `${total} (showing ${shown} of ${total})`;
     }
@@ -49,6 +57,34 @@ function markdown(report) {
   }
   for (const [label, metric, format] of sections) {
     if (report[metric].length) lines.push('', `## ${label}`, ...report[metric].map((item) => `- ${format(item)}`));
+  }
+  if (report.directoryTotals.length) {
+    lines.push('', '## Directory totals (direct files)');
+    for (const { dir, lines: total, files } of report.directoryTotals) {
+      lines.push(`- \`${dir}\` — ${total} lines in ${files} ${files === 1 ? 'file' : 'files'}`);
+    }
+  }
+  if (report.compressedLines.length) {
+    lines.push('', '## Compressed lines (Advisory)');
+    for (const item of report.compressedLines) {
+      lines.push(`- ${size(item)} — ${item.multiStatementLines} multi-statement, ${item.longLines}/${item.codeLines} long code lines`
+        + ` (sample lines: ${item.sampleLines.join(', ')})`);
+    }
+  }
+  if (report.thresholdGate) {
+    const { status, violations, exemptedCount, exemptedFiles } = report.thresholdGate;
+    lines.push('', `## Threshold gate: ${status}${failOnThreshold ? '' : ' (report only)'}`);
+    if (report.changedSince) {
+      const { ref, commit, files } = report.changedSince;
+      lines.push(`Changed since ${ref} (${commit}): ${files.length} paths. Only the threshold gate is filtered.`);
+    }
+    for (const { rule, file, lines: total, limit, previousLines, from, to } of violations) {
+      const before = previousLines == null ? '' : `${previousLines} → `;
+      lines.push(rule === 'cycle-edge' ? `- cycle-edge: \`${from}\` → \`${to}\``
+        : `- ${rule}: \`${file}\` (${before}${total} lines, limit ${limit})`);
+    }
+    lines.push(`Size exemptions: ${exemptedCount}`);
+    for (const { file, reason } of exemptedFiles) lines.push(`- \`${file}\` (${reason})`);
   }
   if (report.gates) {
     const { hasCiWorkflows, summary, checks } = report.gates;
@@ -80,11 +116,17 @@ function runCli(args) {
   let baselinePath = null;
   let writePath = null;
   const options = {};
+  const numeric = new Map([['--top', 'top'], ['--large-file-lines', 'largeFileLines'], ['--max-style-lines', 'maxStyleLines']]);
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--json') json = true;
     else if (arg === '--gates') options.gates = true;
-    else if (arg === '--baseline' || arg === '--write-baseline') {
+    else if (arg === '--fail-on-threshold') options.failOnThreshold = true;
+    else if (arg === '--changed-since') {
+      const value = args[++index];
+      if (!value || value.startsWith('-')) throw new Error('--changed-since requires a Git ref');
+      options.changedSince = value;
+    } else if (arg === '--baseline' || arg === '--write-baseline') {
       const value = args[++index];
       if (!value || value.startsWith('-')) throw new Error(`${arg} requires a file path`);
       if (baselinePath !== null || writePath !== null) {
@@ -92,26 +134,23 @@ function runCli(args) {
       }
       if (arg === '--baseline') baselinePath = value;
       else writePath = value;
-    } else if (arg === '--large-file-lines' || arg === '--top') {
+    } else if (numeric.has(arg)) {
       const value = args[++index];
       if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
         throw new Error(`${arg} requires a non-negative integer`);
       }
-      options[arg === '--top' ? 'top' : 'largeFileLines'] = Number(value);
+      options[numeric.get(arg)] = Number(value);
     } else if (!arg.startsWith('-') && targetDir === undefined) targetDir = arg;
     else throw new Error(`Unexpected argument: ${arg}`);
   }
-  let report;
-  if (writePath !== null) {
-    const baseline = readBaseline(writePath, { allowMissing: true });
-    const result = inspect(targetDir, options, writePath, baseline);
-    report = result.report;
-    if (report.ratchet?.status !== 'regressed') writeBaseline(writePath, result.current, report.ratchet?.indeterminate ?? []);
-  } else {
-    report = inspectEntropy(targetDir, { ...options, baselinePath });
-  }
-  console.log(json ? JSON.stringify(report, null, 2) : markdown(report));
-  if (report.ratchet?.status === 'regressed') process.exitCode = 2;
+  const filename = writePath ?? baselinePath;
+  const baseline = filename === null ? null : readBaseline(filename, { allowMissing: writePath !== null });
+  const { report, current } = inspect(targetDir, options, filename, baseline);
+  // Both gates run independently. Never tighten or create a baseline on a blocking failure.
+  const blocked = report.ratchet?.status === 'regressed' || (options.failOnThreshold && report.thresholdGate.status === 'failed');
+  if (writePath !== null && !blocked) writeBaseline(writePath, current, report.ratchet?.indeterminate ?? []);
+  console.log(json ? JSON.stringify(report, null, 2) : markdown(report, options.failOnThreshold));
+  if (blocked) process.exitCode = 2;
 }
 
 const entry = process.argv[1];

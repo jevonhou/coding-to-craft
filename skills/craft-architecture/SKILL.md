@@ -43,7 +43,11 @@ Before proposing refactors, run the bundled zero-dependency scanner to ground th
 
 ```bash
 # Read-only report mode (always exits 0 on valid targets; prints unwired/soft-masked findings without failing CI)
-node <this-skill-dir>/scripts/scan-entropy.mjs <target-path> --gates
+node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --gates
+
+# Multi-stage / /swarm milestone hard gate (always build the import graph from <repo-root>, filter violations to changes since <git-ref>;
+# exits 2 on touched circular dependencies or runaway >800-line source/style files — 500 lines stays a review-trigger signal so cohesive modules are never forced into shallow fragments)
+node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --fail-on-threshold --changed-since <base-ref> --large-file-lines 800 --max-style-lines 800
 ```
 
 Optional mechanical ratchet workflow (run from `<target-path>`, or pass a path inside the target repo — relative baseline paths resolve from `cwd`):
@@ -56,8 +60,10 @@ node <this-skill-dir>/scripts/scan-entropy.mjs . --baseline .craft/entropy-basel
 ```
 
 Inspect its factual signals:
-- **Large files** exceeding line thresholds (candidate god-modules)
-- **Static circular dependencies** (exact import cycles; baseline ratchets full Tarjan SCC cycle edges without truncation)
+- **Large source & style files** exceeding line thresholds (`--large-file-lines` default `400`, `--max-style-lines` default `500` for `.css`/`.scss`/`.less`; `--fail-on-threshold` exempts tests, `.d.ts`, and `@generated` files while keeping generated files in the import graph so cycles cannot hide)
+- **Directory line totals (`directoryTotals`)**: Top directories by combined non-test source + style lines — exposes horizontal bloat ("split into 40 small files" evasion)
+- **Static circular dependencies** (exact import cycles built from the stable repository root; baseline ratchets full Tarjan SCC cycle edges without truncation; note static scanning resolves relative imports only — rely on project lint/type tools for path-alias cycles)
+- **Compressed-lines advisory (`compressedLines`)**: Advisory signal (does not auto-fail CI) flagging non-minified code files near the size ceiling that exhibit dense multi-statement `;` or abnormal long-code lines — pair with project formatters (Biome/Prettier) to catch line-golfing evasion
 - **Parallel-suffix clusters** (`foo.ts` alongside `fooV2.ts`, `foo-legacy.ts`, `foo-old.ts`, `foo-new.ts`)
 - **Duplicate utility basenames** scattered across sibling directories
 - **Unreferenced module candidates** (zero static incoming edges — advisory only; verify dynamic imports/entrypoints before deletion)
@@ -82,6 +88,31 @@ Start by asking: *If we designed this system from scratch today knowing every re
 
 ### Mandatory Filter — The Deletion Test
 > Before creating or retaining any wrapper, service layer, or helper abstraction, ask: **If we delete this layer, does complexity vanish, or does it leak into callers?** Keep only layers that genuinely absorb complexity.
+
+### Milestone Gate & Delete-First Stop Line *(Single Source of Truth)*
+Use two-tier sizing so automation catches real decay without forcing cohesive modules into shallow fragments: **400–500 lines** is the review-trigger band (check cohesion in R1 review; keep clean single-responsibility modules intact), while **800 lines** (plus zero-tolerance touched circular dependencies) is the default milestone hard ceiling.
+
+```bash
+# Canonical milestone hard gate (always build the import graph from <repo-root>)
+node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --fail-on-threshold --changed-since <base-ref> --large-file-lines 800 --max-style-lines 800
+```
+
+In legacy repos with a v1 `.craft/entropy-baseline.json` (which records `largeFileLines: 400` and excludes CSS), run the baseline check and the incremental hard gate as **two separate commands** and require both to pass:
+```bash
+node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --baseline .craft/entropy-baseline.json
+node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --fail-on-threshold --changed-since <base-ref> --large-file-lines 800 --max-style-lines 800
+```
+
+**Trigger a Delete-First Stop Line immediately** when any of these three conditions occur:
+1. The user explicitly rejects the current UI/UX or visual direction (e.g., *"太工程味 / 重做 / 绝对不行"*);
+2. A target module is above the hard ceiling (`>800` source or style lines) or above `500` lines with tangled multi-branch state/CSS;
+3. You are about to layer a **2nd structural rework patch** onto an already oversized file for the same feature/refactor.
+
+**Required action on trigger** *(stop patching — do not blindly wipe verified contracts)*:
+1. Halt incremental patching/reskinning on the bloated shell immediately.
+2. Identify the exact rejected layer (e.g., view/CSS shell vs. underlying domain/data contract) and the behaviors that must stay intact.
+3. Compare total complexity and regression risk across **(a) replace view/module from a clean slate**, **(b) targeted structural split**, or **(c) localized fix**, then align with the user when scope/direction changes require authorization.
+4. Execute the lowest-complexity option and delete all superseded files, styles, and dead branches in the same batch.
 
 ---
 
