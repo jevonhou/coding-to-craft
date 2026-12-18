@@ -45,6 +45,9 @@ Before proposing refactors, run the bundled zero-dependency scanner to ground th
 # Read-only report mode (always exits 0 on valid targets; prints unwired/soft-masked findings without failing CI)
 node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --gates
 
+# Prose context-tax inventory (add --prose-budget-bytes <N> to exit 2 when agent-facing rules/skills/specs exceed budget)
+node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --prose
+
 # Multi-stage / /swarm milestone hard gate (always build the import graph from <repo-root>, filter violations to changes since <git-ref>;
 # exits 2 on touched circular dependencies or runaway >800-line source/style files — 500 lines stays a review-trigger signal so cohesive modules are never forced into shallow fragments)
 node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --fail-on-threshold --changed-since <base-ref> --large-file-lines 800 --max-style-lines 800
@@ -69,6 +72,7 @@ Inspect its factual signals:
 - **Unreferenced module candidates** (zero static incoming edges — advisory only; verify dynamic imports/entrypoints before deletion)
 - **Deep relative imports** (`../../../` cross-layer reach-ins)
 - **Paper linters & soft-masked gates** (`--gates`, auto-enabled with `--baseline`): statically traces `.github/workflows` → `package.json` / `Makefile` → `*.sh` call chains for ESLint, Biome, Oxlint, TypeScript, Ruff, Mypy, Pyright, golangci-lint, and Clippy to flag `unwired` configs and `soft-masked` checks (`continue-on-error: true`, `|| true`, `|| :`, non-`errexit` masked commands, `&&`-exempt masked failures, `.IGNORE`, `--exit-zero`). Dynamic or unmodeled wrappers are reported conservatively as `unknown` (and retained as `indeterminate` on ratchet tightening). Note: `wired` verifies static command wiring and exit-status propagation within repository files only — it does not prove tool installation, rule quality, PR trigger coverage, or branch-protection settings.
+- **Prose context tax** (`--prose`, optional blocking `--prose-budget-bytes <N>`): inventories agent-facing `rule`, `skill`, and `spec` files with exact raw byte counts (excluding `fixtures/` / `testdata/`), flagging `bloated-agents` (`AGENTS.md` > 200 lines) and competing same-scope `duplicate-rule` files while deduplicating in-repo symlink pointers and reporting unresolved links.
 
 ---
 
@@ -78,13 +82,15 @@ Start by asking: *If we designed this system from scratch today knowing every re
 
 1. **Single Authoritative Source**: Each business rule, schema, config, state owner, and design token has one canonical home.
 2. **One Canonical Implementation**: One standard implementation per semantic responsibility. Retire temporary patches, parallel paths, and dead compatibility shims (keep compatibility only where real callers or external contracts require it).
-3. **Deep Modules**: Hide complexity inside cohesive modules behind small, stable interfaces. Collapse shallow pass-through wrappers and leaky abstractions.
+3. **Deep Modules (YAGNI Entry, Deep Shape)**: Hide complexity inside cohesive modules behind small, stable interfaces. Collapse shallow pass-through wrappers and speculative one-off abstractions; promote a dedicated safe-primitive entry only for real reuse, trust boundaries, or an error-prone primitive that has **appeared at least twice (2+ total incidents)**.
 4. **Directional Boundaries**: Enforce clear ownership and one-way dependencies; eliminate circular imports, cross-layer reach-ins, and implicit shared mutable state.
 5. **Deletion-First Migration**: Every batch that introduces a canonical path MUST migrate all real callers and **delete the replaced code in the same batch**. Never leave old and new implementations coexisting.
-6. **Machine-Enforced Guards (Ratchet Ladder)**: Lock cleaned boundaries in priority order:
-   - *(1) Mechanical check* (types, lint/import-boundary rule, or 1 focused contract/guard test with an actionable error message)
+6. **Machine-Enforced Guards (Ratchet Ladder & Negative-Control)**: Lock cleaned boundaries in priority order:
+   - *(1) Mechanical check* (types, lint/import-boundary rule, or 1 focused contract/guard test with an actionable error message; escalate recurring boundary/parser/state-machine defects to property or input-space tests)
    - *(2) Structural constraint* (make invalid usage impossible to compile/import)
-   - *(3) Prose rule* only when mechanical enforcement is impossible — and delete obsolete prose rules once automated checks guard them.
+   - *(3) Prose rule* only when mechanical enforcement is impossible.
+   - **Negative-Control Proof**: Whenever you add a new lint rule, architecture gate, or regression guard, deliberately violate it once to verify it fails **red** with the expected signal, then revert — never ship an unproven green guard.
+   - **Prose-to-Code Triage**: Audit docs/rules with `--prose` and prune ruthlessly: *Restates code/types → delete*; *Mechanically enforceable → compile into (1)/(2), verify red, then delete prose*; *Irreducible judgment → keep terse*.
 
 ### Mandatory Filter — The Deletion Test
 > Before creating or retaining any wrapper, service layer, or helper abstraction, ask: **If we delete this layer, does complexity vanish, or does it leak into callers?** Keep only layers that genuinely absorb complexity.

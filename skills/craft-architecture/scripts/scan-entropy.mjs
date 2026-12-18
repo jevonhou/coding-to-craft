@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { scanStructure, summarizeStructure } from './entropy-core.mjs';
 import { changedSince } from './git-changed.mjs';
 import { scanGates } from './scan-gates.mjs';
+import { scanProse } from './scan-prose.mjs';
 import { compareBaseline, createBaseline, evaluateThresholds, readBaseline, writeBaseline } from './entropy-ratchet.mjs';
 
 export function scanEntropy(targetDir = '.', options = {}) {
@@ -16,7 +17,7 @@ export function inspectEntropy(targetDir = '.', { baselinePath = null, ...option
 }
 
 function inspect(targetDir = '.', options, baselinePath, baseline) {
-  const { largeFileLines, maxStyleLines, top, gates, failOnThreshold, changedSince: ref } = options;
+  const { largeFileLines, maxStyleLines, top, gates, prose, proseBudgetBytes, failOnThreshold, changedSince: ref } = options;
   if (baseline && largeFileLines !== undefined && largeFileLines !== baseline.largeFileLines) {
     throw new Error(`large-file-lines must match the baseline (${baseline.largeFileLines})`);
   }
@@ -26,6 +27,7 @@ function inspect(targetDir = '.', options, baselinePath, baseline) {
   if (changes) report.changedSince = { ref, commit: changes.commit, files: [...changes.files].sort() };
   if (changes || failOnThreshold) report.thresholdGate = evaluateThresholds(structure, changes);
   if (gates || baselinePath !== null) report.gates = scanGates(structure.target);
+  if (prose || proseBudgetBytes !== undefined) report.prose = scanProse(structure.target, { budgetBytes: proseBudgetBytes });
   const current = baselinePath === null ? null : createBaseline(structure, report.gates, structure.largeFileLines);
   if (baseline) report.ratchet = compareBaseline(path.resolve(baselinePath), baseline, current, report.gates);
   return { report, current };
@@ -96,6 +98,38 @@ function markdown(report, failOnThreshold) {
       for (const { file, line, reason } of evidence) lines.push(`  - \`${file}:${line}\` ${reason}`);
     }
   }
+  if (report.prose) {
+    const { budgetBytes, budgetExceeded, files, symlinks, unresolvedSymlinks, summary } = report.prose;
+    const budgetText = budgetBytes === null ? 'none' : `${summary.totalBytes} / ${budgetBytes} B (${budgetExceeded ? 'EXCEEDED' : 'OK'})`;
+    lines.push('', '## Prose context tax', '',
+      `Files: ${summary.filesTotal} | Total: ${summary.totalBytes} B (${summary.totalLines} lines)`
+      + ` | Rules: ${summary.ruleBytes} B (${summary.ruleFiles})`
+      + ` | Skills: ${summary.skillBytes} B (${summary.skillFiles})`
+      + ` | Specs: ${summary.specBytes} B (${summary.specFiles})`
+      + ` | Budget: ${budgetText}`);
+    if (summary.duplicateRules || summary.bloatedAgents) {
+      lines.push(`Flags: duplicate-rule ${summary.duplicateRules} | bloated-agents ${summary.bloatedAgents}`);
+    }
+    if (symlinks.length) {
+      lines.push(`Symlink pointers (deduplicated): ${symlinks.map((file) => `\`${file}\``).join(', ')}`);
+    }
+    if (unresolvedSymlinks.length) {
+      lines.push(`Unresolved symlinks (not counted): ${unresolvedSymlinks.map((file) => `\`${file}\``).join(', ')}`);
+    }
+    const shown = files.slice(0, report.thresholds.top);
+    if (!files.length) {
+      lines.push('No agent-facing prose files found.');
+    } else if (shown.length) {
+      lines.push('', '| Category | File | Bytes | Lines | Flags |', '| --- | --- | ---: | ---: | --- |');
+      for (const item of shown) {
+        lines.push(`| ${item.category} | \`${item.file}\` | ${item.bytes} | ${item.lines} | ${item.flags.length ? item.flags.join(', ') : '-'} |`);
+      }
+      if (files.length > shown.length) lines.push(`Showing ${shown.length} of ${files.length} prose files.`);
+    } else {
+      lines.push(`Showing 0 of ${files.length} prose files.`);
+    }
+    lines.push('Triage: Restates code (delete) | Mechanically enforceable (compile to gate, then delete) | Irreducible judgment (keep terse).');
+  }
   if (report.ratchet) {
     const { baselinePath, status, summary, ...changes } = report.ratchet;
     lines.push('', `## Debt ratchet: ${status}`, '', `Baseline: ${baselinePath}`, '',
@@ -116,12 +150,23 @@ function runCli(args) {
   let baselinePath = null;
   let writePath = null;
   const options = {};
-  const numeric = new Map([['--top', 'top'], ['--large-file-lines', 'largeFileLines'], ['--max-style-lines', 'maxStyleLines']]);
+  const numeric = new Map([
+    ['--top', 'top'],
+    ['--large-file-lines', 'largeFileLines'],
+    ['--max-style-lines', 'maxStyleLines'],
+  ]);
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--json') json = true;
     else if (arg === '--gates') options.gates = true;
-    else if (arg === '--fail-on-threshold') options.failOnThreshold = true;
+    else if (arg === '--prose') options.prose = true;
+    else if (arg === '--prose-budget-bytes') {
+      const value = args[++index];
+      if (!/^[1-9]\d*$/.test(value ?? '') || !Number.isSafeInteger(Number(value))) {
+        throw new Error('--prose-budget-bytes requires a positive integer');
+      }
+      options.proseBudgetBytes = Number(value);
+    } else if (arg === '--fail-on-threshold') options.failOnThreshold = true;
     else if (arg === '--changed-since') {
       const value = args[++index];
       if (!value || value.startsWith('-')) throw new Error('--changed-since requires a Git ref');
@@ -146,8 +191,10 @@ function runCli(args) {
   const filename = writePath ?? baselinePath;
   const baseline = filename === null ? null : readBaseline(filename, { allowMissing: writePath !== null });
   const { report, current } = inspect(targetDir, options, filename, baseline);
-  // Both gates run independently. Never tighten or create a baseline on a blocking failure.
-  const blocked = report.ratchet?.status === 'regressed' || (options.failOnThreshold && report.thresholdGate.status === 'failed');
+  // All blocking gates run independently. Never tighten or create a baseline on a blocking failure.
+  const blocked = report.ratchet?.status === 'regressed'
+    || (options.failOnThreshold && report.thresholdGate.status === 'failed')
+    || Boolean(report.prose?.budgetExceeded);
   if (writePath !== null && !blocked) writeBaseline(writePath, current, report.ratchet?.indeterminate ?? []);
   console.log(json ? JSON.stringify(report, null, 2) : markdown(report, options.failOnThreshold));
   if (blocked) process.exitCode = 2;

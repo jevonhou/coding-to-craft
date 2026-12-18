@@ -20,14 +20,23 @@ const utilities = new Set(['utils', 'helpers', 'common', 'constants', 'types', '
 const suffixes = /(?:[-_]v[23]|V[23]|[-_](?:old|new|legacy|backup|copy|compat)|Old|New|Legacy|Backup|Copy)+$/;
 const limit = 30;
 
-export function* walkFiles(dir) {
+export function* walkEntries(dir, { includeSymlinks = false } = {}) {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     const filename = path.join(dir, entry.name);
-    if (entry.isDirectory() && !skippedDirs.has(entry.name)) yield* walkFiles(filename);
-    if (entry.isFile()) yield filename;
+    if (entry.isSymbolicLink()) {
+      if (includeSymlinks) yield { filename, isSymlink: true };
+    } else if (entry.isDirectory()) {
+      if (!skippedDirs.has(entry.name)) yield* walkEntries(filename, { includeSymlinks });
+    } else if (entry.isFile()) {
+      yield { filename, isSymlink: false };
+    }
   }
+}
+
+export function* walkFiles(dir) {
+  for (const { filename } of walkEntries(dir)) yield filename;
 }
 
 function resolveImport(file, specifier, exists) {

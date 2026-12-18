@@ -27,7 +27,8 @@ A refactoring batch is **NOT complete** until every box holds:
 - [ ] Every retained or new abstraction passes the **Deletion Test**
 - [ ] Relevant build, typecheck, and behavioral tests pass
 - [ ] `scan-entropy.mjs --gates` (and `--baseline` if ratcheted) confirms targeted entropy or paper-gate metrics dropped without introducing new/swapped debt
-- [ ] A mechanical guard (type, lint/import rule, tightened ratchet baseline, or focused contract test) prevents reintroducing the same drift where feasible
+- [ ] A mechanical guard (type, lint/import rule, tightened ratchet baseline, or focused contract test) prevents reintroducing the same drift where feasible — and every newly added guard passed a **Negative-Control red check** (deliberately broken → verified red → reverted)
+- [ ] Agent-facing prose/rules touched by this change passed `--prose` 3-way triage (delete code restatements; compile enforceable rules to gates and delete prose; keep only terse irreducible judgment)
 
 ## 3. Incremental Ratchet Workflow (Legacy Codebases)
 
@@ -50,6 +51,7 @@ When a repository has too much legacy debt to zero out in one sitting, lock the 
   - Parallel suffix clusters: X -> Y
   - Deep relative imports (`>=3` levels): X -> Y
   - Paper / soft-masked gates: X -> Y
+  - Prose context tax (`--prose`, when audited): X B -> Y B (duplicate rules: A, bloated AGENTS: B)
 - **Ratchet Baseline**: `<none | frozen / tightened (.craft/entropy-baseline.json): N resolved, M improved>`
 - **Canonical Consolidations & Deletions**:
   1. <Consolidated X & Y into Z; migrated N callers; deleted old path>

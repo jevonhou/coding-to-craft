@@ -13,7 +13,7 @@
     "node": ">=18.13.0"
   },
   "scripts": {
-    "test": "node --test tests/ux-motion.test.mjs tests/entropy.test.mjs tests/gates-ratchet.test.mjs tests/runtime-parity.test.mjs",
+    "test": "node --test tests/ux-motion.test.mjs tests/entropy.test.mjs tests/gates-ratchet.test.mjs tests/prose.test.mjs tests/runtime-parity.test.mjs",
     "scan:ux": "node skills/craft-ux-motion/scripts/scan-ux-motion.mjs",
     "scan:arch": "node skills/craft-architecture/scripts/scan-entropy.mjs"
   },

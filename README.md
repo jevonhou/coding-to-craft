@@ -82,7 +82,7 @@ ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
 | Skill | Focus | Bundled Zero-Dep Scanner | Everyday Triggers |
 | :--- | :--- | :--- | :--- |
 | **[`craft-ux-motion`](./skills/craft-ux-motion/SKILL.md)** | Clarity, interaction flow, tactile state-driven motion, and accessibility | [`scan-ux-motion.mjs`](./skills/craft-ux-motion/scripts/scan-ux-motion.mjs) | *"this jumps abruptly"*, *"feels janky"*, *"confusing UI"*, *"UX audit"*, *"突然跳一下"*, *"用着别扭"* |
-| **[`craft-architecture`](./skills/craft-architecture/SKILL.md)** | Day-1 clean design, Deep Modules, Deletion Test, and regression guards | [`scan-entropy.mjs`](./skills/craft-architecture/scripts/scan-entropy.mjs) | *"getting messy"*, *"spaghetti code"*, *"too many duplicates"*, *"项目越写越乱"*, *"清屎山"* |
+| **[`craft-architecture`](./skills/craft-architecture/SKILL.md)** | Day-1 clean design, Deep Modules (YAGNI entry), Deletion Test, Negative-Control guards, and prose triage | [`scan-entropy.mjs`](./skills/craft-architecture/scripts/scan-entropy.mjs) | *"getting messy"*, *"spaghetti code"*, *"too many duplicates"*, *"项目越写越乱"*, *"清屎山"* |
 
 ### Why Not Just Another Prompt Repo?
 
@@ -102,10 +102,14 @@ Both scanners run directly in your terminal or CI with zero `npm install`:
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app --json
 
-# Scan codebase for structural entropy, paper linters & soft-masked gates (report-only; exits 0 on valid targets, 1 on parse/input error)
+# Scan codebase for structural entropy, paper linters & prose context tax (report-only; exits 0 on valid targets, 1 on parse/input error)
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --gates
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --prose
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --large-file-lines 350 --gates --json
+
+# Enforce a blocking prose byte budget (exits 2 when total prose bytes exceed the limit)
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --prose-budget-bytes 32768
 
 # Freeze legacy debt & enforce a line-number-free ratchet in CI
 # Exit codes: 0 = no confirmed regression (may include indeterminate items), 2 = regressed (full report printed), 1 = error
@@ -131,6 +135,7 @@ node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --bas
 - `deepRelativeImports` — Cross-layer `../../../` parent traversals
 - `unreferencedCandidates` — Static zero-in-degree module candidates to audit for dead code (advisory only)
 - `--gates` (`gates`) — Report-only static audit of `.github/workflows`, `package.json`, `Makefile`, and local `*.sh` call chains for ESLint, Biome, Oxlint, TypeScript, Ruff, Mypy, Pyright, golangci-lint, and Clippy (`unwired`, `soft-masked`, `unknown`, and `verify-typecheck` advisory for IDE-only `tsconfig.json`). Verifies in-repo command wiring and exit-status propagation only (not tool installation, rule effectiveness, or branch protection)
+- `--prose` / `--prose-budget-bytes <N>` (`prose`) — Inventories agent-facing `rule`, `skill`, and `spec` files with exact raw byte counts (excluding `fixtures/` / `testdata/`), flags `bloated-agents` (`AGENTS.md` > 200 lines) and competing same-scope `duplicate-rule` files while deduplicating in-repo symlink pointers and reporting unresolved links, and exits `2` when `--prose-budget-bytes` is exceeded
 - `--write-baseline` / `--baseline` (`ratchet`) — Full untruncated, line-number-free debt ratchet (including Tarjan SCC cycle edges and gate debt) that exits `2` on new, worsened, or swapped debt while printing the full report, tightens atomically only when clean, and preserves `indeterminate` opaque gate debt (note: `pass` means no confirmed regression and may still include `indeterminate` entries)
 
 ---
@@ -156,11 +161,13 @@ coding-to-craft/
 │           ├── entropy-core.mjs
 │           ├── gate-parsers.mjs
 │           ├── scan-gates.mjs
+│           ├── scan-prose.mjs
 │           └── entropy-ratchet.mjs
 ├── tests/
 │   ├── ux-motion.test.mjs
 │   ├── entropy.test.mjs
 │   ├── gates-ratchet.test.mjs
+│   ├── prose.test.mjs
 │   └── runtime-parity.test.mjs
 ├── package.json
 └── LICENSE

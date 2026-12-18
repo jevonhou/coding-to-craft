@@ -80,7 +80,7 @@ ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
 | Skill | 解决什么问题 | 内置零依赖体检脚本 | 平时怎么说就能触发 |
 | :--- | :--- | :--- | :--- |
 | **[`craft-ux-motion`](./skills/craft-ux-motion/SKILL.md)** | 界面清晰度、交互心流、状态驱动动效与无障碍抛光 | [`scan-ux-motion.mjs`](./skills/craft-ux-motion/scripts/scan-ux-motion.mjs) | “突然跳一下”、“用着别扭”、“看不懂”、“老弹框”、“优化体验/动效” |
-| **[`craft-architecture`](./skills/craft-architecture/SKILL.md)** | 理想结构收敛、Deep Modules、Deletion Test 与防回归检查 | [`scan-entropy.mjs`](./skills/craft-architecture/scripts/scan-entropy.mjs) | “项目越写越乱”、“重复逻辑太多”、“大扫除”、“清屎山”、“重构整理” |
+| **[`craft-architecture`](./skills/craft-architecture/SKILL.md)** | 理想结构收敛、Deep Modules（YAGNI 准入）、Deletion Test、负样本红灯门禁与规则三类分诊 | [`scan-entropy.mjs`](./skills/craft-architecture/scripts/scan-entropy.mjs) | “项目越写越乱”、“重复逻辑太多”、“大扫除”、“清屎山”、“重构整理” |
 
 ### 和普通 Prompt 仓库有什么不同？
 
@@ -100,10 +100,14 @@ ln -s "$(pwd)/skills/craft-architecture" ~/.dsh/skills/craft-architecture
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app
 node skills/craft-ux-motion/scripts/scan-ux-motion.mjs /path/to/your-app --json
 
-# 扫描代码库结构复杂度、纸面门禁与静默吞错（纯报告模式；正常退出码 0，参数或配置解析失败退出码 1）
+# 扫描代码库结构复杂度、纸面门禁与规则文档上下文税（纯报告模式；正常退出码 0，参数或配置解析失败退出码 1）
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --gates
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --prose
 node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --large-file-lines 350 --gates --json
+
+# 启用阻塞式规则文档字节预算门禁（总字节超限时退出码 2）
+node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --prose-budget-bytes 32768
 
 # 冻结老项目历史债务并在 CI 中做防置换棘轮门禁
 # 退出码：0=无已确认回退（可能仍含 indeterminate 项），2=出现回退并输出完整报告，1=参数/基线/JSON 损坏错误；相对基线路径按当前工作目录解析
@@ -128,6 +132,7 @@ node skills/craft-architecture/scripts/scan-entropy.mjs /path/to/your-repo --bas
 - `deepRelativeImports`：跨越 `>= 3` 层的 `../../../` 跨层相对导入
 - `unreferencedCandidates`：静态导入图中入度为 0 的疑似孤立模块候选（仅作人工核实线索，不纳入硬棘轮）
 - `--gates`（`gates`）：纯报告模式静态审计——沿 `.github/workflows`、`package.json`、`Makefile` 与本地 `*.sh` 追踪 ESLint、Biome、Oxlint、TypeScript、Ruff、Mypy、Pyright、golangci-lint、Clippy 的调用链，揪出未接线（`unwired`）与静默吞错（`soft-masked`）的纸面门禁；未建模或动态命令保守标 `unknown`，纯 IDE 用途 `tsconfig.json` 仅给 `verify-typecheck` 提示。`wired` 仅验证仓库内的静态接线与退出码传播，不代表已安装依赖、规则强度或分支保护配置
+- `--prose` / `--prose-budget-bytes <N>`（`prose`）：按精确原始字节盘点面向 Agent 的 `rule` / `skill` / `spec` 文档上下文税（排除 `fixtures/` / `testdata/` 夹具目录），标记超长 `AGENTS.md`（>200 行，`bloated-agents`）与同作用域多工具竞争规则（`duplicate-rule`），对仓内有效软链接按真实目标去重计费并显式报告未解析软链接；超过 `--prose-budget-bytes` 预算时退出码为 `2`
 - `--write-baseline` / `--baseline`（`ratchet`）：基于全量未截断扫描数据与 Tarjan SCC 循环边的防置换棘轮基线（脱离行号漂移）；出现新增、加重或置换债务时退出码 `2` 并仍输出完整报告，收紧时仅在无回退的前提下原子落盘，且保留变为不透明脚本的 `indeterminate` 门禁债务（`pass` 表示无已确认回退，仍可能包含 `indeterminate` 项）
 
 ---
@@ -153,11 +158,13 @@ coding-to-craft/
 │           ├── entropy-core.mjs
 │           ├── gate-parsers.mjs
 │           ├── scan-gates.mjs
+│           ├── scan-prose.mjs
 │           └── entropy-ratchet.mjs
 ├── tests/
 │   ├── ux-motion.test.mjs
 │   ├── entropy.test.mjs
 │   ├── gates-ratchet.test.mjs
+│   ├── prose.test.mjs
 │   └── runtime-parity.test.mjs
 ├── package.json
 └── LICENSE
