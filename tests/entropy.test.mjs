@@ -337,6 +337,102 @@ test('only generated comment headers and filenames exempt oversized files from s
   assert.deepEqual(directoryTotals, [{ dir: '.', files: 3, lines: 1656 }]);
 });
 
+test('craft-exempt large-file header requires a real leading comment reason in lines 1-5, stays in totals/compression/baseline, and never exempts cycles', (t) => {
+  const root = fixture(t, {
+    'parser.ts': '// craft-exempt: large-file (one parser (AST) for this grammar)\n' + oversizedSource,
+    'line5.ts': '\n\n\n\n// craft-exempt: large-file (exactly line 5)\n' + oversizedSource,
+    'bom.ts': '\uFEFF/*\n * craft-exempt: large-file (multiline block with BOM)\n */\n' + oversizedSource,
+    'script.py': '#!/usr/bin/env python3\n# craft-exempt: large-file (cohesive cli parser)\n' + 'pass\n'.repeat(550),
+    'valid.vue': '<!-- craft-exempt: large-file (cohesive template shell) -->\n<template></template>\n' + oversizedSource,
+    'nested.rs': '/* outer /* inner */\n * craft-exempt: large-file (rust nested block comment)\n */\npub fn f() {}\n' + oversizedSource,
+    'tokens.css': '/* craft-exempt: large-file (complete design token sheet) */\n' + 'a {}\n'.repeat(550),
+    'blank.ts': '// craft-exempt: large-file (   )\n' + oversizedSource,
+    'literal.ts': 'const note = `\n// craft-exempt: large-file (fake literal)\n`;\n' + oversizedSource,
+    'private-field.js': 'class Page {\n  #example = `\n// craft-exempt: large-file (demo)\n`;\n}\n' + oversizedSource,
+    'vue-pre.vue': '<template><pre>\n<!-- craft-exempt: large-file (demo) -->\n</pre></template>\n' + oversizedSource,
+    'vue-abrupt.vue': '<!-->\n<script>\nconst s = `\ncraft-exempt: large-file (abrupt)\n`;\n</script>\n<!-- end -->\n' + oversizedSource,
+    'vue-bang.vue': '<!-- hi --!>\n<script>\nconst s = `\ncraft-exempt: large-file (bang)\n`;\n</script>\n<!-- end -->\n' + oversizedSource,
+    'multiline.js': '// craft-exempt:\nlarge-file (demo)\n' + oversizedSource,
+    'cross-block.js': '/* craft-exempt: large-file ( */ run()\n' + oversizedSource,
+    'trailing.ts': '// craft-exempt: large-file (a) (b)\n' + oversizedSource,
+    'wrong-comment.js': '# craft-exempt: large-file (not js comment)\n' + oversizedSource,
+    'rust-attr.rs': '#![doc = r#"\n// craft-exempt: large-file (rust doc attr)\n"#]\nfn main() {}\n' + oversizedSource,
+    'rust-attr-comment.rs': '#!/* c */[doc = r#"\n// craft-exempt: large-file (rust comment attr)\n"#]\npub fn f() {}\n' + oversizedSource,
+    'rust-attr-ff.rs': '#!\f[doc = r#"\n// craft-exempt: large-file (rust ff attr)\n"#]\npub fn f() {}\n' + oversizedSource,
+    'scss-ff.scss': '// intro\f$s: "\n// craft-exempt: large-file (scss ff)\n";\n' + 'a {}\n'.repeat(550),
+    'ls-sep.js': '// intro\u2028const example = `\n// craft-exempt: large-file (line sep)\n`;\n' + oversizedSource,
+    'cr-sep.js': '// intro\rconst example = `\n// craft-exempt: large-file (cr sep)\n`;\n' + oversizedSource,
+    'late.ts': '\n'.repeat(5) + '// craft-exempt: large-file (line 6 too late)\n' + oversizedSource,
+    'dense-exempt.ts': '// craft-exempt: large-file (dense cohesive table)\n' + 'first(); second(); third();\n'.repeat(550),
+    'cycle-a.ts': '// craft-exempt: large-file (cohesive)\nimport "./cycle-b";\n' + oversizedSource,
+    'cycle-b.ts': 'import "./cycle-a";\n',
+  });
+  const { thresholdGate, directoryTotals, compressedLines } = jsonReport(
+    root, 2, '--fail-on-threshold', '--large-file-lines', '500', '--max-style-lines', '500',
+  );
+  assert.deepEqual(
+    thresholdGate.violations.filter((v) => v.rule !== 'cycle-edge').map((v) => v.file).sort(),
+    [
+      'blank.ts', 'cr-sep.js', 'cross-block.js', 'late.ts', 'literal.ts', 'ls-sep.js',
+      'multiline.js', 'private-field.js', 'rust-attr-comment.rs', 'rust-attr-ff.rs', 'rust-attr.rs',
+      'scss-ff.scss', 'trailing.ts', 'vue-abrupt.vue', 'vue-bang.vue', 'vue-pre.vue', 'wrong-comment.js',
+    ],
+  );
+  assert.deepEqual(
+    thresholdGate.violations.filter((v) => v.rule === 'cycle-edge'),
+    [{ rule: 'cycle-edge', from: 'cycle-a.ts', to: 'cycle-b.ts' }, { rule: 'cycle-edge', from: 'cycle-b.ts', to: 'cycle-a.ts' }],
+  );
+  assert.deepEqual(thresholdGate.exemptedFiles, [
+    { file: 'line5.ts', reason: 'cohesive: exactly line 5' },
+    { file: 'nested.rs', reason: 'cohesive: rust nested block comment' },
+    { file: 'bom.ts', reason: 'cohesive: multiline block with BOM' },
+    { file: 'cycle-a.ts', reason: 'cohesive: cohesive' },
+    { file: 'script.py', reason: 'cohesive: cohesive cli parser' },
+    { file: 'valid.vue', reason: 'cohesive: cohesive template shell' },
+    { file: 'dense-exempt.ts', reason: 'cohesive: dense cohesive table' },
+    { file: 'parser.ts', reason: 'cohesive: one parser (AST) for this grammar' },
+    { file: 'tokens.css', reason: 'cohesive: complete design token sheet' },
+  ]);
+  // Hand-written cohesive exemptions remain counted in directory totals (exact files & lines) and compressedLines.
+  assert.equal(directoryTotals[0].files, 27);
+  assert.equal(
+    directoryTotals[0].lines,
+    551 + 555 + 553 + 552 + 552 + 554 + 551 + 551 + 553 + 555 + 553 + 557 + 557
+    + 552 + 551 + 551 + 551 + 554 + 554 + 554 + 553 + 553 + 553 + 556 + 551 + 552 + 1,
+  );
+  assert.ok(compressedLines.some((item) => item.file === 'dense-exempt.ts'));
+
+  // Acyclic repo with only cohesive-exempted oversized files passes thresholdGate cleanly (exit 0),
+  // while v1 baseline ratchet still tracks all managed source files independently.
+  const cleanRoot = fixture(t, {
+    'parser.ts': '// craft-exempt: large-file (single-responsibility protocol parser)\n' + oversizedSource,
+    'tokens.css': '/* craft-exempt: large-file (complete design token sheet) */\n' + 'a {}\n'.repeat(550),
+  });
+  const passReport = jsonReport(
+    cleanRoot, 0, '--fail-on-threshold', '--large-file-lines', '500', '--max-style-lines', '500',
+  );
+  assert.equal(passReport.thresholdGate.status, 'pass');
+  assert.deepEqual(passReport.thresholdGate.violations, []);
+  assert.equal(passReport.thresholdGate.exemptedCount, 2);
+
+  const baselinePath = path.join(cleanRoot, '.craft-baseline.json');
+  fs.writeFileSync(baselinePath, JSON.stringify({ formatVersion: 1, policyVersion: 1, largeFileLines: 500, entries: [] }));
+  const ratchetReport = jsonReport(cleanRoot, 2, '--baseline', baselinePath);
+  assert.equal(ratchetReport.ratchet.status, 'regressed');
+  assert.ok(ratchetReport.ratchet.new.some((entry) => entry.rule === 'large-file' && entry.key[0] === 'parser.ts'));
+
+  // Incremental changed-since: adding cohesive exemption allows growth, removing it forfeits size credit.
+  const { root: incRoot } = repository(t, {
+    'grow.ts': 'run();\n'.repeat(520),
+    'drop.ts': '// craft-exempt: large-file (cohesive)\n' + 'run();\n'.repeat(520),
+  });
+  fs.writeFileSync(path.join(incRoot, 'grow.ts'), '// craft-exempt: large-file (cohesive parser)\n' + 'run();\n'.repeat(560));
+  fs.writeFileSync(path.join(incRoot, 'drop.ts'), 'run();\n'.repeat(510));
+  const incReport = jsonReport(incRoot, 2, ...incremental);
+  assert.deepEqual(incReport.thresholdGate.violations.map((v) => v.file), ['drop.ts']);
+  assert.deepEqual(incReport.thresholdGate.exemptedFiles, [{ file: 'grow.ts', reason: 'cohesive: cohesive parser' }]);
+});
+
 test('changed-since grants size credit only to previously managed, non-exempt files of the same kind', (t) => {
   const { root, git } = repository(t, {
     'api.ts': '// @generated\n' + oversizedSource, 'old.test.ts': oversizedSource, 'old.css': 'a {}\n'.repeat(550),

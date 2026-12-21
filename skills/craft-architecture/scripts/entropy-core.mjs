@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { compressionSignal, countLines, hasGeneratedHeader, relativeImports, scriptSource } from './source-signals.mjs';
+import { compressionSignal, countLines, hasGeneratedHeader, largeFileExemptionReason, relativeImports, scriptSource } from './source-signals.mjs';
 
 const jsExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
 const graphExtensions = [...jsExtensions, '.vue', '.svelte'];
@@ -111,7 +111,9 @@ export function sizeRule(file) {
 export function sizeExemption(file, source) {
   if (isTest(file)) return 'test';
   if (/\.generated\./i.test(path.posix.basename(file)) || hasGeneratedHeader(source)) return 'generated';
-  return /\.d\.ts$/i.test(file) ? 'declaration' : null;
+  if (/\.d\.ts$/i.test(file)) return 'declaration';
+  const cohesiveReason = largeFileExemptionReason(source, path.posix.extname(file).toLowerCase());
+  return cohesiveReason ? `cohesive: ${cohesiveReason}` : null;
 }
 
 function isUnreferencedCandidate(file) {

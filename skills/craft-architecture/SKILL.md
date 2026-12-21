@@ -48,8 +48,8 @@ node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --gates
 # Prose context-tax inventory (add --prose-budget-bytes <N> to exit 2 when agent-facing rules/skills/specs exceed budget)
 node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --prose
 
-# Multi-stage / /swarm milestone hard gate (always build the import graph from <repo-root>, filter violations to changes since <git-ref>;
-# exits 2 on touched circular dependencies or runaway >800-line source/style files — 500 lines stays a review-trigger signal so cohesive modules are never forced into shallow fragments)
+# Multi-stage / /swarm milestone gate (always build the import graph from <repo-root>, filter violations to changes since <git-ref>;
+# exits 2 on touched circular dependencies or unexempted >800-line source/style files — 500 lines is a cohesion-check signal only, and genuinely cohesive single-responsibility >800-line files may declare a top-of-file `craft-exempt: large-file (<reason>)` comment for transparent review rather than line-golfing or artificial splitting)
 node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --fail-on-threshold --changed-since <base-ref> --large-file-lines 800 --max-style-lines 800
 ```
 
@@ -63,7 +63,7 @@ node <this-skill-dir>/scripts/scan-entropy.mjs . --baseline .craft/entropy-basel
 ```
 
 Inspect its factual signals:
-- **Large source & style files** exceeding line thresholds (`--large-file-lines` default `400`, `--max-style-lines` default `500` for `.css`/`.scss`/`.less`; `--fail-on-threshold` exempts tests, `.d.ts`, and `@generated` files while keeping generated files in the import graph so cycles cannot hide)
+- **Large source & style files** exceeding line thresholds (`--large-file-lines` default `400`, `--max-style-lines` default `500` for `.css`/`.scss`/`.less`; `--fail-on-threshold` size rules exempt tests, `.d.ts`, `@generated` files, and explicit leading-comment `craft-exempt: large-file (<reason>)` directives in lines 1–5 for genuinely cohesive single-responsibility modules — while keeping supported JS/TS/Vue/Svelte modules in the import graph, keeping handwritten exempt files in `directoryTotals` and `compressedLines`, and leaving v1 `--baseline` ratchets unchanged)
 - **Directory line totals (`directoryTotals`)**: Top directories by combined non-test source + style lines — exposes horizontal bloat ("split into 40 small files" evasion)
 - **Static circular dependencies** (exact import cycles built from the stable repository root; baseline ratchets full Tarjan SCC cycle edges without truncation; note static scanning resolves relative imports only — rely on project lint/type tools for path-alias cycles)
 - **Compressed-lines advisory (`compressedLines`)**: Advisory signal (does not auto-fail CI) flagging non-minified code files near the size ceiling that exhibit dense multi-statement `;` or abnormal long-code lines — pair with project formatters (Biome/Prettier) to catch line-golfing evasion
@@ -96,7 +96,7 @@ Start by asking: *If we designed this system from scratch today knowing every re
 > Before creating or retaining any wrapper, service layer, or helper abstraction, ask: **If we delete this layer, does complexity vanish, or does it leak into callers?** Keep only layers that genuinely absorb complexity.
 
 ### Milestone Gate & Delete-First Stop Line *(Single Source of Truth)*
-Use two-tier sizing so automation catches real decay without forcing cohesive modules into shallow fragments: **400–500 lines** is the review-trigger band (check cohesion in R1 review; keep clean single-responsibility modules intact), while **800 lines** (plus zero-tolerance touched circular dependencies) is the default milestone hard ceiling.
+Split by **mixed responsibilities**, never to appease a raw line count. Use two-tier sizing as a **cohesion signal**, not a line-golfing target: **400–500 lines** is a review-trigger signal (inspect whether the file mixes unrelated concerns; leave cohesive single-responsibility files intact at 520 or 650 lines without compressing `if/else` into nested ternaries, deleting helpful comments, or chopping out shallow `helpers` fragments), while **800 lines** (plus zero-tolerance touched circular dependencies) is the default milestone gate ceiling — and if a file is genuinely single-responsibility and more readable intact past 800 lines (e.g., an 810-line protocol parser, state machine, or design-token sheet), add an auditable leading comment (`craft-exempt: large-file (<concise cohesion reason>)` in the language's native leading comment syntax — e.g., `//`, `/* ... */`, `#`, or `<!-- ... -->` — within the first 5 lines before any code) so `--fail-on-threshold` size rules pass transparently while remaining visible to reviewers (cycles are never exempted, v1 `--baseline` ratchets still track all managed source files, and `--changed-since` still grants non-growth credit to previously non-exempt oversized files).
 
 ```bash
 # Canonical milestone hard gate (always build the import graph from <repo-root>)
@@ -111,7 +111,7 @@ node <this-skill-dir>/scripts/scan-entropy.mjs <repo-root> --fail-on-threshold -
 
 **Trigger a Delete-First Stop Line immediately** when any of these three conditions occur:
 1. The user explicitly rejects the current UI/UX or visual direction (e.g., *"太工程味 / 重做 / 绝对不行"*);
-2. A target module is above the hard ceiling (`>800` source or style lines) or above `500` lines with tangled multi-branch state/CSS;
+2. A target module is above `800` source/style lines with mixed responsibilities (unexempted) or above `500` lines with tangled multi-branch state/CSS;
 3. You are about to layer a **2nd structural rework patch** onto an already oversized file for the same feature/refactor.
 
 **Required action on trigger** *(stop patching — do not blindly wipe verified contracts)*:
